@@ -107,12 +107,11 @@ theorem isTauN_tauBake {M : NFA α S} {D : Set α} {d : α} (hd : d ∉ D) (h : 
 
 variable {F : FTS ι α σ} {j : ι}
 
-theorem tauBake_refine_exists {D : Set α} (hD : ∀ d ∈ D, ∀ i, i ≠ j → F.IsTau i d)
-    {π : List α} (hπ : (F.replace j (tauBakeN (F.factor j) D)).IsPlan π) :
-    ∃ π₀, F.IsPlan π₀ := by
+theorem tauBake_soundBy {D : Set α} (hD : ∀ d ∈ D, ∀ i, i ≠ j → F.IsTau i d) :
+    (F.replace j (tauBakeN (F.factor j) D)).SoundBy F (F.EmRef j) := by
   have hpad : ∀ u, Over D u → ∀ v, F.Emul j (u ++ v) v := fun u hu v =>
     emul_pad (fun a ha i hi => isWeakTau_of_isTau (hD a (hu a ha) i hi)) v
-  refine replace_refine_exists (fun x s => x = s) ?_ ?_ ?_ hπ
+  refine replace_soundBy (fun x s => x = s) ?_ ?_ ?_
   · intro x hx
     exact ⟨x, hx, [], x, emul_refl [], reach_nil.2 rfl, rfl⟩
   · rintro x a y s rfl ⟨-, ⟨-, hT⟩ | ⟨-, u, hu, hr⟩⟩
@@ -120,6 +119,10 @@ theorem tauBake_refine_exists {D : Set α} (hD : ∀ d ∈ D, ∀ i, i ≠ j →
     · exact ⟨u ++ [a], y, hpad u hu [a], hr, rfl⟩
   · rintro x s rfl ⟨u, hu, t, hacc, hr⟩
     exact ⟨u, t, by simpa using hpad u hu [], hr, hacc⟩
+
+theorem tauBake_refine_exists {D : Set α} (hD : ∀ d ∈ D, ∀ i, i ≠ j → F.IsTau i d)
+    {π : List α} (hπ : (F.replace j (tauBakeN (F.factor j) D)).IsPlan π) : ∃ π₀, F.IsPlan π₀ :=
+  (tauBake_soundBy hD).solvable hπ
 
 /-- Every plan of `F` minus its `D`-labels is a plan of the τ-baked task. -/
 theorem tauBake_filter {D : Set α} [DecidablePred (· ∈ D)]
@@ -360,6 +363,19 @@ section GoalStop
 
 variable {F : FTS ι α σ} {j : ι}
 
+/-- Plans of the transformed task refine to plans of `F` along `EmRef` (`goalStop_exists_iff`). -/
+theorem goalStop_soundBy (N : NFA α (σ j))
+    (hstart : N.start = (F.factor j).start) (hacc : N.accept = (F.factor j).accept)
+    (hsub : ∀ s a t, t ∈ N.step s a → F.T j s a t) :
+    (F.replace j N).SoundBy F (F.EmRef j) := by
+  refine replace_soundBy (fun x s => x = s) ?_ ?_ ?_
+  · intro x hx
+    exact ⟨x, by rw [← hstart]; exact hx, [], x, emul_refl [], reach_nil.2 rfl, rfl⟩
+  · rintro x a y s rfl hT
+    exact ⟨[a], y, emul_refl [a], reach_singleton.2 (hsub x a y hT), rfl⟩
+  · rintro x s rfl hx
+    exact ⟨[], x, emul_refl [], reach_nil.2 rfl, by rw [← hacc]; exact hx⟩
+
 /-- **`prune_transitions_from_goal`.**  If all states of the factors other than `j` are goals,
 factor `j` may be replaced by any `N` that keeps all transitions leaving non-goal states and
 only has transitions of `j`: plan existence is preserved (cut a plan at the first goal state
@@ -372,13 +388,7 @@ theorem goalStop_exists_iff (N : NFA α (σ j))
     (∃ π, (F.replace j N).IsPlan π) ↔ ∃ π, F.IsPlan π := by
   constructor
   · rintro ⟨π, hπ⟩
-    refine replace_refine_exists (fun x s => x = s) ?_ ?_ ?_ hπ
-    · intro x hx
-      exact ⟨x, by rw [← hstart]; exact hx, [], x, emul_refl [], reach_nil.2 rfl, rfl⟩
-    · rintro x a y s rfl hT
-      exact ⟨[a], y, emul_refl [a], reach_singleton.2 (hsub x a y hT), rfl⟩
-    · rintro x s rfl hx
-      exact ⟨[], x, emul_refl [], reach_nil.2 rfl, by rw [← hacc]; exact hx⟩
+    exact (goalStop_soundBy N hstart hacc hsub).solvable hπ
   · rintro ⟨π, hπ⟩
     obtain ⟨s, t, hs, ht, hr⟩ := isPlan_iff_reach.1 hπ
     have cut : ∀ (π : List α) (s t : σ j), F.Reach j s π t → t ∈ (F.factor j).accept →
@@ -436,6 +446,32 @@ structure WeakBisimTest (P : σ j → Prop) {τ : Type v} (h : σ j → τ) (D :
   goal : ∀ s s₁, P s → P s₁ → h s = h s₁ → s₁ ∈ (F.factor j).accept →
     ∃ u t, Over D u ∧ F.Reach j s u t ∧ t ∈ (F.factor j).accept
 
+/-- Plans of the transformed task refine to plans of `F` along `EmRef` (`weakBisim_exists_iff`). -/
+theorem weakBisim_soundBy (P : σ j → Prop) {τ : Type v} (h : σ j → τ) (D : Set α)
+    (hD : ∀ d ∈ D, ∀ i, i ≠ j → F.IsTau i d)
+    (hP₀ : ∀ s ∈ (F.factor j).start, P s) (hP : ∀ s a t, P s → F.T j s a t → P t)
+    (hT : F.WeakBisimTest j P h D) :
+    (F.replace j (F.imageNFA j P h)).SoundBy F (F.EmRef j) := by
+  have hnil : ∀ u, Over D u → F.Emul j u [] := fun u hu =>
+    emul_nil_of_weakTau fun a ha i hi => isWeakTau_of_isTau (hD a (hu a ha) i hi)
+  refine replace_soundBy (fun x s => P s ∧ h s = x) ?_ ?_ ?_
+  · rintro x ⟨s, hs, rfl⟩
+    exact ⟨s, hs, [], s, emul_refl [], reach_nil.2 rfl, hP₀ s hs, rfl⟩
+  · rintro x a y s ⟨hPs, rfl⟩ ⟨s₁, t₁, hP₁, hs₁, rfl, hT₁⟩
+    by_cases ha : a ∈ D
+    · obtain ⟨u, t, hu, hr, ht⟩ := hT.tau s s₁ a t₁ hPs hP₁ hs₁.symm hT₁ ha
+      refine ⟨u, t, ?_, hr, reach_inv hP hPs hr, ht⟩
+      intro i hi s' t' hr'
+      rw [reach_singleton, hD a ha i hi s' t'] at hr'
+      subst hr'
+      exact hnil u hu i hi _ _ (reach_nil.2 rfl)
+    · obtain ⟨u, v, t, hu, hv, hr, ht⟩ := hT.step s s₁ a t₁ hPs hP₁ hs₁.symm hT₁ ha
+      refine ⟨u ++ [a] ++ v, t, ?_, hr, reach_inv hP hPs hr, ht⟩
+      simpa using ((hnil u hu).append (emul_refl [a])).append (hnil v hv)
+  · rintro x s ⟨hPs, rfl⟩ ⟨g, hPg, hacc, hg⟩
+    obtain ⟨u, t, hu, hr, ht⟩ := hT.goal s g hPs hPg hg.symm hacc
+    exact ⟨u, t, hnil u hu, hr, ht⟩
+
 /-- **Weak-bisimulation shrinking preserves plan existence** (the quotient keeps all labels,
 including the τ labels `D`). -/
 theorem weakBisim_exists_iff (P : σ j → Prop) {τ : Type v} (h : σ j → τ) (D : Set α)
@@ -443,27 +479,9 @@ theorem weakBisim_exists_iff (P : σ j → Prop) {τ : Type v} (h : σ j → τ)
     (hP₀ : ∀ s ∈ (F.factor j).start, P s) (hP : ∀ s a t, P s → F.T j s a t → P t)
     (hT : F.WeakBisimTest j P h D) :
     (∃ π, (F.replace j (F.imageNFA j P h)).IsPlan π) ↔ ∃ π, F.IsPlan π := by
-  have hnil : ∀ u, Over D u → F.Emul j u [] := fun u hu =>
-    emul_nil_of_weakTau fun a ha i hi => isWeakTau_of_isTau (hD a (hu a ha) i hi)
   constructor
   · rintro ⟨π, hπ⟩
-    refine replace_refine_exists (fun x s => P s ∧ h s = x) ?_ ?_ ?_ hπ
-    · rintro x ⟨s, hs, rfl⟩
-      exact ⟨s, hs, [], s, emul_refl [], reach_nil.2 rfl, hP₀ s hs, rfl⟩
-    · rintro x a y s ⟨hPs, rfl⟩ ⟨s₁, t₁, hP₁, hs₁, rfl, hT₁⟩
-      by_cases ha : a ∈ D
-      · obtain ⟨u, t, hu, hr, ht⟩ := hT.tau s s₁ a t₁ hPs hP₁ hs₁.symm hT₁ ha
-        refine ⟨u, t, ?_, hr, reach_inv hP hPs hr, ht⟩
-        intro i hi s' t' hr'
-        rw [reach_singleton, hD a ha i hi s' t'] at hr'
-        subst hr'
-        exact hnil u hu i hi _ _ (reach_nil.2 rfl)
-      · obtain ⟨u, v, t, hu, hv, hr, ht⟩ := hT.step s s₁ a t₁ hPs hP₁ hs₁.symm hT₁ ha
-        refine ⟨u ++ [a] ++ v, t, ?_, hr, reach_inv hP hPs hr, ht⟩
-        simpa using ((hnil u hu).append (emul_refl [a])).append (hnil v hv)
-    · rintro x s ⟨hPs, rfl⟩ ⟨g, hPg, hacc, hg⟩
-      obtain ⟨u, t, hu, hr, ht⟩ := hT.goal s g hPs hPg hg.symm hacc
-      exact ⟨u, t, hnil u hu, hr, ht⟩
+    exact (weakBisim_soundBy P h D hD hP₀ hP hT).solvable hπ
   · rintro ⟨π, hπ⟩
     refine ⟨π.map id, replace_complete (N := F.imageNFA j P h) P h id hP₀ hP
       (fun s hs => ⟨s, hs, rfl⟩)
@@ -518,6 +536,58 @@ theorem reach_of_list_loop {i : ι} {x : σ i} :
   | [], _ => reach_nil.2 rfl
   | a :: w, h => reach_cons.2 ⟨x, h a (by simp), reach_of_list_loop fun b hb => h b (by simp [hb])⟩
 
+/-- **Label union reconstructs along sublists**: every plan of the union task refines to a plan
+of `F` by replacing each new label `b` by a sublist of its members `M b`. -/
+theorem union_soundBy (M : β → List α) (mv : α → ι)
+    (hok : ∀ b, (∃ a, M b = [a]) ∨ F.UnionOk (M b) mv) :
+    (F.unionFTS M).SoundBy F (LangRef fun b => {w | w.Sublist (M b)}) := by
+  classical
+  intro π hπ
+  have hstep : ∀ (X Y s : ∀ i, σ i) (b : β), X = s → (∀ i, (F.unionFTS M).T i (X i) b (Y i)) →
+      ∃ w ∈ {w : List α | w.Sublist (M b)}, ∃ t, F.PReach s w t ∧ Y = t := by
+    rintro X Y s b rfl hT
+    rcases hok b with ⟨a, hab⟩ | ok
+    · -- a single old label
+      refine ⟨[a], by simp [hab], Y, fun i => ?_, rfl⟩
+      obtain ⟨a', ha', hT'⟩ := hT i
+      rw [hab, List.mem_singleton] at ha'
+      subst ha'
+      exact reach_singleton.2 hT'
+    · -- a group: fire the members chosen in their own factor
+      choose c hc hcT using hT
+      refine ⟨(M b).filter fun a => decide (c (mv a) = a), by apply List.filter_sublist, Y, fun i => ?_, rfl⟩
+      have hnd : ((M b).filter fun a => decide (c (mv a) = a)).Nodup := ok.nodup.filter _
+      by_cases hmk : mv (c i) = i
+      · refine reach_of_list_one hnd ?_ (hcT i) ?_
+        · exact List.mem_filter.2 ⟨hc i, by simp [hmk]⟩
+        · intro a ha hne
+          have ha' := (List.mem_filter.1 ha).1
+          have := ok.tau a ha' (c i) (hc i) hne
+          rw [hmk] at this; exact this
+      · have hY : Y i = X i := ok.moves (c i) (hc i) i (Ne.symm hmk) _ _ (hcT i)
+        have hkT := hcT i
+        rw [hY] at hkT ⊢
+        refine reach_of_list_loop fun a ha => ?_
+        obtain ⟨ha', hca⟩ := List.mem_filter.1 ha
+        have hca : c (mv a) = a := by simpa using hca
+        have hma : mv a ≠ i := by
+          intro h; rw [h] at hca; rw [hca] at hmk; exact hmk h
+        by_cases hex : ∃ a₀ ∈ M b, mv a₀ = i
+        · obtain ⟨a₀, ha₀, hm₀⟩ := hex
+          have hne : a ≠ a₀ := by rintro rfl; exact hma hm₀
+          have := ok.tau a ha' a₀ ha₀ hne
+          rw [hm₀] at this
+          exact (this _ _).2 rfl
+        · push_neg at hex
+          exact ok.guard i hex (c i) (hc i) a ha' _ _ hkT
+  obtain ⟨w₀, hw₀, ws, hws, w₁, hw₁, hp⟩ := exists_refinement (F := F) (G := F.unionFTS M)
+    (fun X s => X = s) (fun b => {w | w.Sublist (M b)}) {[]} {[]}
+    (fun X hX => ⟨X, hX, [], rfl, X, pReach_refl X, rfl⟩) hstep
+    (fun X s hXs hX => ⟨[], rfl, s, pReach_refl s, hXs ▸ hX⟩) hπ
+  rw [Set.mem_singleton_iff] at hw₀ hw₁
+  subst hw₀ hw₁
+  exact ⟨ws.flatten, ⟨ws, hws, rfl⟩, by simpa using hp⟩
+
 /-- **Label union preserves plan existence.**  Every old label `a` is a member of its new label
 `r a`; every new label is a single old label or a group satisfying `UnionOk`.  A step of a group
 label is serialised into the members whose factor moved. -/
@@ -527,48 +597,7 @@ theorem union_exists_iff (M : β → List α) (mv : α → ι) (r : α → β) (
   classical
   constructor
   · rintro ⟨π, hπ⟩
-    have hstep : ∀ (X Y s : ∀ i, σ i) (b : β), X = s → (∀ i, (F.unionFTS M).T i (X i) b (Y i)) →
-        ∃ w ∈ (Set.univ : Set (List α)), ∃ t, F.PReach s w t ∧ Y = t := by
-      rintro X Y s b rfl hT
-      rcases hok b with ⟨a, hab⟩ | ok
-      · -- a single old label
-        refine ⟨[a], Set.mem_univ _, Y, fun i => ?_, rfl⟩
-        obtain ⟨a', ha', hT'⟩ := hT i
-        rw [hab, List.mem_singleton] at ha'
-        subst ha'
-        exact reach_singleton.2 hT'
-      · -- a group: fire the members chosen in their own factor
-        choose c hc hcT using hT
-        refine ⟨(M b).filter fun a => decide (c (mv a) = a), Set.mem_univ _, Y, fun i => ?_, rfl⟩
-        have hnd : ((M b).filter fun a => decide (c (mv a) = a)).Nodup := ok.nodup.filter _
-        by_cases hmk : mv (c i) = i
-        · refine reach_of_list_one hnd ?_ (hcT i) ?_
-          · exact List.mem_filter.2 ⟨hc i, by simp [hmk]⟩
-          · intro a ha hne
-            have ha' := (List.mem_filter.1 ha).1
-            have := ok.tau a ha' (c i) (hc i) hne
-            rw [hmk] at this; exact this
-        · have hY : Y i = X i := ok.moves (c i) (hc i) i (Ne.symm hmk) _ _ (hcT i)
-          have hkT := hcT i
-          rw [hY] at hkT ⊢
-          refine reach_of_list_loop fun a ha => ?_
-          obtain ⟨ha', hca⟩ := List.mem_filter.1 ha
-          have hca : c (mv a) = a := by simpa using hca
-          have hma : mv a ≠ i := by
-            intro h; rw [h] at hca; rw [hca] at hmk; exact hmk h
-          by_cases hex : ∃ a₀ ∈ M b, mv a₀ = i
-          · obtain ⟨a₀, ha₀, hm₀⟩ := hex
-            have hne : a ≠ a₀ := by rintro rfl; exact hma hm₀
-            have := ok.tau a ha' a₀ ha₀ hne
-            rw [hm₀] at this
-            exact (this _ _).2 rfl
-          · push_neg at hex
-            exact ok.guard i hex (c i) (hc i) a ha' _ _ hkT
-    obtain ⟨w₀, -, ws, -, w₁, -, hp⟩ := exists_refinement (F := F) (G := F.unionFTS M)
-      (fun X s => X = s) (fun _ => Set.univ) {[]} {[]}
-      (fun X hX => ⟨X, hX, [], rfl, X, pReach_refl X, rfl⟩) hstep
-      (fun X s hXs hX => ⟨[], rfl, s, pReach_refl s, hXs ▸ hX⟩) hπ
-    exact ⟨_, hp⟩
+    exact (union_soundBy M mv hok).solvable hπ
   · rintro ⟨π, hπ⟩
     obtain ⟨s, t, hs, ht, hrr⟩ := isPlan_iff_reach.1 hπ
     have key : ∀ i (w : List α) (s t : σ i), F.Reach i s w t →

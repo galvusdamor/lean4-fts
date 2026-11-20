@@ -69,6 +69,17 @@ theorem padPrune_complete {Keep : σ j → α → σ j → Prop} {D : Set α}
       ⟨m, pruneNFA_reach_of_over hKeepD hu hu', hr'⟩⟩, ?_⟩
     exact (emul_refl [a]).append (hpad.append he)
 
+/-- Plans of the transformed task refine to plans of `F` along `EmRef` (`padPrune_exists_iff`). -/
+theorem padPrune_soundBy (Keep : σ j → α → σ j → Prop) :
+    (F.replace j (F.pruneNFA j Keep)).SoundBy F (F.EmRef j) := by
+  refine replace_soundBy (fun x s => x = s) ?_ ?_ ?_
+  · intro x hx
+    exact ⟨x, hx, [], x, emul_refl [], reach_nil.2 rfl, rfl⟩
+  · rintro x a y s rfl ⟨hT, -⟩
+    exact ⟨[a], y, emul_refl [a], reach_singleton.2 hT, rfl⟩
+  · rintro x s rfl hacc
+    exact ⟨[], x, emul_refl [], reach_nil.2 rfl, hacc⟩
+
 /-- **Padded transition pruning preserves plan existence.** -/
 theorem padPrune_exists_iff (Keep : σ j → α → σ j → Prop) (D : Set α)
     (hD : ∀ d ∈ D, ∀ i, i ≠ j → F.IsTau i d)
@@ -78,13 +89,7 @@ theorem padPrune_exists_iff (Keep : σ j → α → σ j → Prop) (D : Set α)
     (∃ π, (F.replace j (F.pruneNFA j Keep)).IsPlan π) ↔ ∃ π, F.IsPlan π := by
   constructor
   · rintro ⟨π, hπ⟩
-    refine replace_refine_exists (fun x s => x = s) ?_ ?_ ?_ hπ
-    · intro x hx
-      exact ⟨x, hx, [], x, emul_refl [], reach_nil.2 rfl, rfl⟩
-    · rintro x a y s rfl ⟨hT, -⟩
-      exact ⟨[a], y, emul_refl [a], reach_singleton.2 hT, rfl⟩
-    · rintro x s rfl hacc
-      exact ⟨[], x, emul_refl [], reach_nil.2 rfl, hacc⟩
+    exact (padPrune_soundBy Keep).solvable hπ
   · rintro ⟨π, hπ⟩
     obtain ⟨s, t, hs, ht, hr⟩ := isPlan_iff_reach.1 hπ
     obtain ⟨π', hr', he⟩ := padPrune_complete hD hKeepD hcov π (s j) (t j) (hr j)

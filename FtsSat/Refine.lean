@@ -91,6 +91,52 @@ theorem emul_pad {u : List α} (hu : ∀ a ∈ u, ∀ i, i ≠ j → F.IsWeakTau
 
 end Emul
 
+/-! ## Notions of correspondence
+
+A transformation of `F` into `G` is described by two relations between plans of `G` (over the
+labels `β`) and plans of `F` (over `α`):
+* `G.SoundBy F R` (*reconstruction along `R`*): every plan `π'` of `G` has a plan `π` of `F`
+  with `R π' π`;
+* `G.CompleteBy F R` (*completeness along `R`*): every plan `π` of `F` has a plan `π'` of `G`
+  with `R π' π`.
+Both are monotone in `R` and compose (`FtsSat.Notions`). -/
+
+section Notions
+
+variable {ι' : Type*} {β : Type*} {σ' : ι' → Type*}
+
+/-- **Reconstruction along `R`**: every plan of `G` is related by `R` to a plan of `F`. -/
+def SoundBy (G : FTS ι' β σ') (F : FTS ι α σ) (R : List β → List α → Prop) : Prop :=
+  ∀ π', G.IsPlan π' → ∃ π, R π' π ∧ F.IsPlan π
+
+/-- **Completeness along `R`**: every plan of `F` is related by `R` to a plan of `G`. -/
+def CompleteBy (G : FTS ι' β σ') (F : FTS ι α σ) (R : List β → List α → Prop) : Prop :=
+  ∀ π, F.IsPlan π → ∃ π', G.IsPlan π' ∧ R π' π
+
+variable {G : FTS ι' β σ'} {F : FTS ι α σ} {R : List β → List α → Prop}
+
+theorem SoundBy.solvable (h : G.SoundBy F R) {π' : List β} (hπ' : G.IsPlan π') :
+    ∃ π, F.IsPlan π :=
+  let ⟨π, _, hp⟩ := h π' hπ'
+  ⟨π, hp⟩
+
+theorem CompleteBy.solvable (h : G.CompleteBy F R) {π : List α} (hπ : F.IsPlan π) :
+    ∃ π', G.IsPlan π' :=
+  let ⟨π', hp, _⟩ := h π hπ
+  ⟨π', hp⟩
+
+/-- **Refinement by languages**: `π` is `w₁ ⋯ wₙ` with `wₖ ∈ ρ (π'ₖ)`. -/
+def LangRef (ρ : β → Set (List α)) (π' : List β) (π : List α) : Prop :=
+  ∃ ws : List (List α), List.Forall₂ (fun w b => w ∈ ρ b) ws π' ∧ π = ws.flatten
+
+end Notions
+
+/-- **Refinement by emulation outside `j`**: `π` is `w₀ w₁ ⋯ wₙ w_g` where `wₖ` emulates the
+`k`-th label of `π'` outside factor `j`, and `w₀`, `w_g` emulate `ε` there. -/
+def EmRef (F : FTS ι α σ) (j : ι) (π' π : List α) : Prop :=
+  ∃ w₀ ws w₁, F.Emul j w₀ [] ∧ List.Forall₂ (fun w a => F.Emul j w [a]) ws π' ∧
+    F.Emul j w₁ [] ∧ π = w₀ ++ ws.flatten ++ w₁
+
 /-! ## 2. The general principle: weak simulation with refinement words -/
 
 section WeakSim
@@ -246,6 +292,18 @@ theorem replace_refine_exists (R : τ → σ j → Prop)
   let ⟨_, _, _, _, _, _, hp⟩ := replace_refine R hinit hstep hgoal hπ
   ⟨_, hp⟩
 
+/-- `replace_refine` as a reconstruction statement: `F.replace j N` reconstructs along `EmRef`. -/
+theorem replace_soundBy (R : τ → σ j → Prop)
+    (hinit : ∀ x ∈ N.start, ∃ s ∈ (F.factor j).start, ∃ w t,
+      F.Emul j w [] ∧ F.Reach j s w t ∧ R x t)
+    (hstep : ∀ x a y s, R x s → y ∈ N.step x a → ∃ w t,
+      F.Emul j w [a] ∧ F.Reach j s w t ∧ R y t)
+    (hgoal : ∀ x s, R x s → x ∈ N.accept → ∃ w t,
+      F.Emul j w [] ∧ F.Reach j s w t ∧ t ∈ (F.factor j).accept) :
+    (F.replace j N).SoundBy F (F.EmRef j) := fun _ hπ =>
+  let ⟨w₀, ws, w₁, h₀, hws, h₁, hp⟩ := replace_refine R hinit hstep hgoal hπ
+  ⟨_, ⟨w₀, ws, w₁, h₀, hws, h₁, rfl⟩, hp⟩
+
 theorem reach_inv {P : σ j → Prop} (hP : ∀ s a t, P s → F.T j s a t → P t) :
     ∀ {w : List α} {s t : σ j}, P s → F.Reach j s w t → P t
   | [], s, t, hs, hr => by rw [reach_nil] at hr; exact hr ▸ hs
@@ -333,6 +391,22 @@ def imageNFA (P : σ j → Prop) {τ : Type v} (h : σ j → τ) : NFA α τ whe
   start := {x | ∃ s ∈ (F.factor j).start, h s = x}
   accept := {x | ∃ s, P s ∧ s ∈ (F.factor j).accept ∧ h s = x}
 
+/-- Plans of the transformed task refine to plans of `F` along `EmRef` (`quotient_exists_iff`). -/
+theorem quotient_soundBy (P : σ j → Prop) {τ : Type v} (h : σ j → τ)
+    (hP₀ : ∀ s ∈ (F.factor j).start, P s) (hP : ∀ s a t, P s → F.T j s a t → P t)
+    (hconn : ∀ s s', P s → P s' → h s = h s' → ∃ w, F.Emul j w [] ∧ F.Reach j s w s') :
+    (F.replace j (F.imageNFA j P h)).SoundBy F (F.EmRef j) := by
+  refine replace_soundBy (fun x s => P s ∧ h s = x) ?_ ?_ ?_
+  · rintro x ⟨s, hs, rfl⟩
+    exact ⟨s, hs, [], s, emul_refl [], reach_nil.2 rfl, hP₀ s hs, rfl⟩
+  · rintro x a y s ⟨hPs, rfl⟩ ⟨s₁, t₁, hP₁, hs₁, rfl, hT⟩
+    obtain ⟨w, hw, hr⟩ := hconn s s₁ hPs hP₁ hs₁.symm
+    exact ⟨w ++ [a], t₁, hw.append (emul_refl [a]),
+      reach_append.2 ⟨s₁, hr, reach_singleton.2 hT⟩, hP s₁ a t₁ hP₁ hT, rfl⟩
+  · rintro x s ⟨hPs, rfl⟩ ⟨g, hPg, hacc, hg⟩
+    obtain ⟨w, hw, hr⟩ := hconn s g hPs hPg hg.symm
+    exact ⟨w, g, hw, hr, hacc⟩
+
 /-- **Quotient by padding-connected classes.**  `P` is an invariant of factor `j` (e.g. its
 reachable states) and any two `P`-states with the same image are connected by a word that
 emulates `ε` outside `j` (e.g. both lie in one SCC of the labels local to `j`).  Then replacing
@@ -343,16 +417,7 @@ theorem quotient_exists_iff (P : σ j → Prop) {τ : Type v} (h : σ j → τ)
     (∃ π, (F.replace j (F.imageNFA j P h)).IsPlan π) ↔ ∃ π, F.IsPlan π := by
   constructor
   · rintro ⟨π, hπ⟩
-    refine replace_refine_exists (fun x s => P s ∧ h s = x) ?_ ?_ ?_ hπ
-    · rintro x ⟨s, hs, rfl⟩
-      exact ⟨s, hs, [], s, emul_refl [], reach_nil.2 rfl, hP₀ s hs, rfl⟩
-    · rintro x a y s ⟨hPs, rfl⟩ ⟨s₁, t₁, hP₁, hs₁, rfl, hT⟩
-      obtain ⟨w, hw, hr⟩ := hconn s s₁ hPs hP₁ hs₁.symm
-      exact ⟨w ++ [a], t₁, hw.append (emul_refl [a]),
-        reach_append.2 ⟨s₁, hr, reach_singleton.2 hT⟩, hP s₁ a t₁ hP₁ hT, rfl⟩
-    · rintro x s ⟨hPs, rfl⟩ ⟨g, hPg, hacc, hg⟩
-      obtain ⟨w, hw, hr⟩ := hconn s g hPs hPg hg.symm
-      exact ⟨w, g, hw, hr, hacc⟩
+    exact (quotient_soundBy P h hP₀ hP hconn).solvable hπ
   · rintro ⟨π, hπ⟩
     refine ⟨π.map id, replace_complete (N := F.imageNFA j P h) P h id hP₀ hP
       (fun s hs => ⟨s, hs, rfl⟩)
@@ -388,6 +453,23 @@ def freeNFA (A : Set α) : NFA α PUnit.{v + 1} where
   start := Set.univ
   accept := Set.univ
 
+/-- Plans of the transformed task refine to plans of `F` along `EmRef` (`free_exists_iff`). -/
+theorem free_soundBy (P : σ j → Prop) (A : Set α)
+    (hP₀ : ∀ s ∈ (F.factor j).start, P s) (hP : ∀ s a t, P s → F.T j s a t → P t)
+    (hne : ((F.factor j).start).Nonempty)
+    (henable : ∀ s a, P s → a ∈ A → ∃ w t, F.Emul j w [a] ∧ F.Reach j s w t)
+    (hfin : ∀ s, P s → ∃ w t, F.Emul j w [] ∧ F.Reach j s w t ∧ t ∈ (F.factor j).accept) :
+    (F.replace j (freeNFA A)).SoundBy F (F.EmRef j) := by
+  refine replace_soundBy (fun _ s => P s) ?_ ?_ ?_
+  · intro _ _
+    obtain ⟨s, hs⟩ := hne
+    exact ⟨s, hs, [], s, emul_refl [], reach_nil.2 rfl, hP₀ s hs⟩
+  · intro _ a _ s hs ha
+    obtain ⟨w, t, hw, hr⟩ := henable s a hs ha
+    exact ⟨w, t, hw, hr, reach_inv hP hs hr⟩
+  · intro _ s hs _
+    exact hfin s hs
+
 /-- **Free-factor elimination.**  On an invariant `P` of factor `j` (e.g. its reachable
 states), every label of `A` can be enabled and executed by padding, a goal can be reached by
 padding, and no label outside `A` is used.  Then factor `j` can be dropped (keeping only the
@@ -402,15 +484,7 @@ theorem free_exists_iff (P : σ j → Prop) (A : Set α)
     (∃ π, (F.replace j (freeNFA A)).IsPlan π) ↔ ∃ π, F.IsPlan π := by
   constructor
   · rintro ⟨π, hπ⟩
-    refine replace_refine_exists (fun _ s => P s) ?_ ?_ ?_ hπ
-    · intro _ _
-      obtain ⟨s, hs⟩ := hne
-      exact ⟨s, hs, [], s, emul_refl [], reach_nil.2 rfl, hP₀ s hs⟩
-    · intro _ a _ s hs ha
-      obtain ⟨w, t, hw, hr⟩ := henable s a hs ha
-      exact ⟨w, t, hw, hr, reach_inv hP hs hr⟩
-    · intro _ s hs _
-      exact hfin s hs
+    exact (free_soundBy P A hP₀ hP hne henable hfin).solvable hπ
   · rintro ⟨π, hπ⟩
     exact ⟨_, replace_complete (N := freeNFA A) P (fun _ => PUnit.unit) id hP₀ hP
       (fun _ _ => Set.mem_univ _)
@@ -445,17 +519,22 @@ def closeNFA : NFA α (σ j) where
   start := {t | ∃ s ∈ (F.factor j).start, ∃ w, F.Emul j w [] ∧ F.Reach j s w t}
   accept := {s | ∃ w t, F.Emul j w [] ∧ F.Reach j s w t ∧ t ∈ (F.factor j).accept}
 
+/-- Plans of the transformed task refine to plans of `F` along `EmRef` (`close_exists_iff`). -/
+theorem close_soundBy :
+    (F.replace j (F.closeNFA j)).SoundBy F (F.EmRef j) := by
+  refine replace_soundBy (fun x s => x = s) ?_ ?_ ?_
+  · rintro x ⟨s, hs, w, hw, hr⟩
+    exact ⟨s, hs, w, x, hw, hr, rfl⟩
+  · rintro x a y s rfl hT
+    exact ⟨[a], y, emul_refl [a], reach_singleton.2 hT, rfl⟩
+  · rintro x s rfl hacc
+    exact hacc
+
 theorem close_exists_iff :
     (∃ π, (F.replace j (F.closeNFA j)).IsPlan π) ↔ ∃ π, F.IsPlan π := by
   constructor
   · rintro ⟨π, hπ⟩
-    refine replace_refine_exists (fun x s => x = s) ?_ ?_ ?_ hπ
-    · rintro x ⟨s, hs, w, hw, hr⟩
-      exact ⟨s, hs, w, x, hw, hr, rfl⟩
-    · rintro x a y s rfl hT
-      exact ⟨[a], y, emul_refl [a], reach_singleton.2 hT, rfl⟩
-    · rintro x s rfl hacc
-      exact hacc
+    exact (close_soundBy ).solvable hπ
   · rintro ⟨π, hπ⟩
     exact ⟨_, replace_complete (N := F.closeNFA j) (fun _ => True) id id (fun _ _ => trivial)
       (fun _ _ _ _ _ => trivial) (fun s hs => ⟨s, hs, [], emul_refl [], reach_nil.2 rfl⟩)
@@ -472,17 +551,21 @@ def bakeNFA (D : Set α) : NFA α (σ j) where
   start := (F.factor j).start
   accept := {s | ∃ u t, Over D u ∧ F.Reach j s u t ∧ t ∈ (F.factor j).accept}
 
-theorem bake_refine_exists {D : Set α} (hD : ∀ d ∈ D, ∀ i, i ≠ j → F.IsTau i d)
-    {π : List α} (hπ : (F.replace j (F.bakeNFA j D)).IsPlan π) : ∃ π₀, F.IsPlan π₀ := by
+theorem bake_soundBy {D : Set α} (hD : ∀ d ∈ D, ∀ i, i ≠ j → F.IsTau i d) :
+    (F.replace j (F.bakeNFA j D)).SoundBy F (F.EmRef j) := by
   have hpad : ∀ u, Over D u → ∀ v, F.Emul j (u ++ v) v := fun u hu v =>
     emul_pad (fun a ha i hi => isWeakTau_of_isTau (hD a (hu a ha) i hi)) v
-  refine replace_refine_exists (fun x s => x = s) ?_ ?_ ?_ hπ
+  refine replace_soundBy (fun x s => x = s) ?_ ?_ ?_
   · intro x hx
     exact ⟨x, hx, [], x, emul_refl [], reach_nil.2 rfl, rfl⟩
   · rintro x a y s rfl ⟨-, u, hu, hr⟩
     exact ⟨u ++ [a], y, hpad u hu [a], hr, rfl⟩
   · rintro x s rfl ⟨u, t, hu, hr, hacc⟩
     exact ⟨u, t, by simpa using hpad u hu [], hr, hacc⟩
+
+theorem bake_refine_exists {D : Set α} (hD : ∀ d ∈ D, ∀ i, i ≠ j → F.IsTau i d)
+    {π : List α} (hπ : (F.replace j (F.bakeNFA j D)).IsPlan π) : ∃ π₀, F.IsPlan π₀ :=
+  (bake_soundBy hD).solvable hπ
 
 /-- **In-place baking deletes the baked labels.**  Every plan `π` of `F` gives the plan
 `π` without `D` of the baked task (so plans shrink by the number of `D`-occurrences). -/

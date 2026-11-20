@@ -69,14 +69,14 @@ structure CollapseTest (P : σ j → Prop) {τ : Type v} (h : σ j → τ) (D : 
 
 variable {F j}
 
-theorem collapse_refine_exists (P : σ j → Prop) {τ : Type v} (h : σ j → τ) (D : Set α)
+theorem collapse_soundBy (P : σ j → Prop) {τ : Type v} (h : σ j → τ) (D : Set α)
     (hD : ∀ d ∈ D, ∀ i, i ≠ j → F.IsTau i d)
     (hP₀ : ∀ s ∈ (F.factor j).start, P s) (hP : ∀ s a t, P s → F.T j s a t → P t)
-    (hT : F.CollapseTest j P h D)
-    {π : List α} (hπ : (F.replace j (F.collapseNFA j P h D)).IsPlan π) : ∃ π₀, F.IsPlan π₀ := by
+    (hT : F.CollapseTest j P h D) :
+    (F.replace j (F.collapseNFA j P h D)).SoundBy F (F.EmRef j) := by
   have hpad : ∀ u, Over D u → ∀ v, F.Emul j (u ++ v) v := fun u hu v =>
     emul_pad (fun a ha i hi => isWeakTau_of_isTau (hD a (hu a ha) i hi)) v
-  refine replace_refine_exists (fun x s => P s ∧ h s = x) ?_ ?_ ?_ hπ
+  refine replace_soundBy (fun x s => P s ∧ h s = x) ?_ ?_ ?_
   · rintro x ⟨s, hs, rfl⟩
     exact ⟨s, hs, [], s, emul_refl [], reach_nil.2 rfl, hP₀ s hs, rfl⟩
   · rintro x a y s ⟨hPs, rfl⟩ ⟨ha, s₁, t₁, hP₁, hs₁, hst, rfl⟩
@@ -85,6 +85,13 @@ theorem collapse_refine_exists (P : σ j → Prop) {τ : Type v} (h : σ j → �
   · rintro x s ⟨hPs, rfl⟩ ⟨s₁, hP₁, hs₁, hg⟩
     obtain ⟨u, t, hu, hr, hacc⟩ := hT.goal s s₁ hPs hP₁ hs₁.symm hg
     exact ⟨u, t, by simpa using hpad u hu [], hr, hacc⟩
+
+theorem collapse_refine_exists (P : σ j → Prop) {τ : Type v} (h : σ j → τ) (D : Set α)
+    (hD : ∀ d ∈ D, ∀ i, i ≠ j → F.IsTau i d)
+    (hP₀ : ∀ s ∈ (F.factor j).start, P s) (hP : ∀ s a t, P s → F.T j s a t → P t)
+    (hT : F.CollapseTest j P h D)
+    {π : List α} (hπ : (F.replace j (F.collapseNFA j P h D)).IsPlan π) : ∃ π₀, F.IsPlan π₀ :=
+  (collapse_soundBy P h D hD hP₀ hP hT).solvable hπ
 
 /-- **Completeness with deletion**: every plan of `F` without its `D`-labels is a plan of the
 collapsed task (no test needed). -/
@@ -234,6 +241,19 @@ def relabelNFA (r : α → α) : NFA α (σ j) where
 
 variable {F j}
 
+/-- Plans of the transformed task refine to plans of `F` along `EmRef` (`relabel_exists_iff`). -/
+theorem relabel_soundBy (r : α → α)
+    (hr : ∀ i, i ≠ j → ∀ (s : σ i) b t, F.T i s b t ↔ F.T i s (r b) t) :
+    (F.replace j (F.relabelNFA j r)).SoundBy F (F.EmRef j) := by
+  refine replace_soundBy (fun x s => x = s) ?_ ?_ ?_
+  · intro x hx
+    exact ⟨x, hx, [], x, emul_refl [], reach_nil.2 rfl, rfl⟩
+  · rintro x a y s rfl ⟨b, rfl, hT⟩
+    refine ⟨[b], y, fun i hi s' t' h' => ?_, reach_singleton.2 hT, rfl⟩
+    exact reach_singleton.2 ((hr i hi s' b t').2 (reach_singleton.1 h'))
+  · rintro x s rfl hacc
+    exact ⟨[], x, emul_refl [], reach_nil.2 rfl, hacc⟩
+
 /-- **∃-label merging.**  If `b` and `r b` have the same transitions in every factor but `j`,
 renaming in factor `j` preserves plan existence.  Plans `π` of `F` give the plans `π.map r`; a plan
 of the merged task is refined by choosing, step by step, a preimage label in factor `j`. -/
@@ -242,14 +262,7 @@ theorem relabel_exists_iff (r : α → α)
     (∃ π, (F.replace j (F.relabelNFA j r)).IsPlan π) ↔ ∃ π, F.IsPlan π := by
   constructor
   · rintro ⟨π, hπ⟩
-    refine replace_refine_exists (fun x s => x = s) ?_ ?_ ?_ hπ
-    · intro x hx
-      exact ⟨x, hx, [], x, emul_refl [], reach_nil.2 rfl, rfl⟩
-    · rintro x a y s rfl ⟨b, rfl, hT⟩
-      refine ⟨[b], y, fun i hi s' t' h' => ?_, reach_singleton.2 hT, rfl⟩
-      exact reach_singleton.2 ((hr i hi s' b t').2 (reach_singleton.1 h'))
-    · rintro x s rfl hacc
-      exact ⟨[], x, emul_refl [], reach_nil.2 rfl, hacc⟩
+    exact (relabel_soundBy r hr).solvable hπ
   · rintro ⟨π, hπ⟩
     exact ⟨_, replace_complete (N := F.relabelNFA j r) (fun _ => True) id r
       (fun _ _ => trivial) (fun _ _ _ _ _ => trivial) (fun _ hs => hs)

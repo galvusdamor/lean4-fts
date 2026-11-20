@@ -115,3 +115,4 @@ import FtsSat.Collapse
 import FtsSat.Split
 import FtsSat.Mtauun
 import FtsSat.Undecidable.Final
+import FtsSat.Notions
