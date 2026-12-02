@@ -1,0 +1,751 @@
+\documentclass[letterpaper]{article} % DO NOT CHANGE THIS
+\usepackage[submission]{aaai2027}  % DO NOT CHANGE THIS
+\usepackage[hyphens]{url}  % DO NOT CHANGE THIS
+\usepackage{graphicx} % DO NOT CHANGE THIS
+\urlstyle{rm} % DO NOT CHANGE THIS
+\def\UrlFont{\rm}  % DO NOT CHANGE THIS
+\usepackage{natbib}  % DO NOT CHANGE THIS AND DO NOT ADD ANY OPTIONS TO IT
+\usepackage{caption} % DO NOT CHANGE THIS AND DO NOT ADD ANY OPTIONS TO IT
+\frenchspacing  % DO NOT CHANGE THIS
+
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{amsmath}
+\usepackage{amsthm}
+\usepackage{amssymb}
+\usepackage{xspace}
+
+\pdfinfo{
+/TemplateVersion (2027.1)
+}
+
+\setcounter{secnumdepth}{2}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\newtheorem{lemma}[theorem]{Lemma}
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}
+\newtheorem{example}{Example}
+
+\newcommand{\lean}[1]{\texttt{\small #1}}
+\newcommand{\Lab}{\mathcal{L}}
+\newcommand{\NewLab}{\mathcal{B}}
+\newcommand{\Fac}{\Theta}
+\newcommand{\Idx}{I}
+\newcommand{\R}[2]{R_{#1}(#2)}
+\newcommand{\ext}[2]{#1^{+#2}}
+\newcommand{\expand}{\mathit{exp}}
+\newcommand{\restr}[2]{#1|_{#2}}
+\newcommand{\eps}{\varepsilon}
+\newcommand{\proj}[2]{\mathit{pr}_{#1}(#2)}
+\newcommand{\home}{\mathit{home}}
+\newcommand{\rel}{\mathit{rel}}
+
+\title{Label Transformations for Factored Transition Systems:\\
+Macro Labels with Back-Inference, and Dropping Labels}
+\author{Anonymous}
+\affiliations{}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+We study \emph{label transformations} of factored transition systems (FTS): a new label is
+added whose transitions stand for a set of sequences of original labels (a macro), and
+original labels may afterwards be dropped.  Because the state space is the
+\emph{synchronised} product of the factors, a macro is only admissible if the label sequence
+used can be inferred back from the factors' state changes.  We characterise exactly which
+macros preserve the plans of the task, both for all initial and goal states and for fixed ones,
+and when labels can be dropped.  For labels with known relevant factors we give an exact
+structural characterisation of back-inference.  Labels relevant in several factors must occur
+a fixed number of times in a macro, whereas labels relevant in a single factor can be combined
+freely.  From this we derive a catalogue of admissible transformations: transitive and
+idempotent closures, baking, label reduction, unions of any number of labels, parallel steps,
+compression of plans to their synchronisation points, and per-factor macros for the weak
+$\tau$-labels of merge-and-shrink reformulation.  All results are machine-checked in Lean~4 with
+Mathlib (no \texttt{sorry}; only the axioms \texttt{propext}, \texttt{Classical.choice},
+\texttt{Quot.sound}).
+\end{abstract}
+
+\section{Introduction}
+
+Factored transition systems (FTS) represent a planning task as a family of small labelled
+transition systems (\emph{factors}) over a common label set, whose synchronised product is the
+state space of the task.  They are the representation underlying merge-and-shrink
+\citep{helmert-et-al-jacm2014,sievers-helmert-jair2021}, task reformulation
+\citep{torralba-sievers-ijcai2019,torralba-et-al-ipc2023}, and recent SAT encodings
+\citep{filipe-et-al-ijcai2026}.  SAT-based planning \citep{kautz-selman-aaai1996} searches for
+plans up to a horizon, so shorter plans directly mean smaller formulas; parallel plan semantics
+\citep{rintanen-et-al-aij2006,robinson-et-al-icaps2009,balyo2013relaxing} are one way to
+shorten plans.  \emph{Macros}, i.e.\ new operators standing for sequences of existing ones, are
+another, classical, one
+\citep{korf-aij1985macro,botea-et-al-jair2005,coles-smith-jair2007,newton-et-al-icaps2007,chen-gimenez-wollic2009,jonsson-jair2009}.
+
+In an FTS a macro is subtle.  The transitions of a new label are defined factor by factor, so
+different factors may realise the macro by different sequences.  The resulting product
+transition then corresponds to no sequence of the original task, and the macro may create
+spurious plans.  A macro is admissible if the underlying label sequence can be \emph{inferred
+back} from the state changes of the factors.  This document makes this precise.
+\begin{itemize}
+\item We define transformations and their soundness and characterise sound macros exactly
+  (\emph{synchronisability}), for all initial and goal states and for a fixed task
+  (Sections~3--4).
+\item For labels with known relevant factors we characterise back-inference structurally:
+  a macro is admissible in every FTS with this structure iff the projections observed by the
+  factors can always be reassembled into one word of the macro (Section~5).  Consequences: labels
+  relevant in several factors must be mandatory with a fixed multiplicity, and back-inference is
+  closed under concatenation but not under union or Kleene star.
+\item We derive a catalogue of sound transformations (Sections~6--8), including guarded
+  macros that explain closures, unions and selective $\tau$-baking as used in practice, and
+  characterise when labels can be dropped (Section~9), giving plan correspondences for
+  transform-then-drop (Section~10).
+\item Everything is formalised in Lean~4 (library \lean{FtsSat}).  We implement the new transformations in a SAT planner based on Fast Downward and validate them (Section~\ref{sec:impl}).
+\end{itemize}
+
+\section{Preliminaries}
+
+\begin{definition}[FTS]
+An FTS $\Fac = (\Fac_i)_{i\in\Idx}$ over the label set $\Lab$ consists of factors
+$\Fac_i = (S_i, T_i, I_i, G_i)$ with states $S_i$, transitions
+$T_i \subseteq S_i\times\Lab\times S_i$, initial states $I_i$ and goal states $G_i$.  Its
+\emph{product} has states $\prod_i S_i$, a transition $s\xrightarrow{a}t$ iff
+$s_i\xrightarrow{a}t_i$ in every factor, initial states $\prod_i I_i$ and goal states
+$\prod_i G_i$.
+\end{definition}
+
+In the formalisation every factor is a Mathlib NFA and the product is their synchronised
+product.  Factors may be nondeterministic and have several initial states.  For a word
+$w\in\Lab^*$, $\R{i}{w}\subseteq S_i\times S_i$ is the relation induced by $w$ in factor $i$
+(\lean{Reach}).  We write $s\xrightarrow{w}t$ for product runs, i.e.\
+$(s_i,t_i)\in\R{i}{w}$ for all $i$ (\lean{PReach}).  A \emph{plan} is a word labelling a product
+run from an initial to a goal state.
+
+A label $l$ is a \emph{$\tau$-label} of factor $j$ if $\R{j}{l}$ is the identity
+(\lean{IsTau}).  A label is \emph{local to} (or \emph{has home}) factor $i$ if it is $\tau$ in
+all factors $j\ne i$.  This is the ``own label'' notion of \citet{hoffmann-et-al-ecai2014}.
+\citet{torralba-sievers-ijcai2019} use a weaker notion: $l$ has a self-loop on every state of
+every factor $j\ne i$, but may have further transitions there.  We call these \emph{weak
+$\tau$-labels} (Section~7).
+
+\section{Transformations}
+
+\begin{definition}[Transformation, \lean{FTS.extend}]
+Let $\NewLab$ be a set of new labels and $L:\NewLab\to 2^{\Lab^*}$.  The transformed FTS
+$\ext{\Fac}{L}$ has labels $\Lab\uplus\NewLab$; old labels keep their transitions; in factor
+$i$, the new label $b$ has a transition $s\xrightarrow{b}t$ iff
+$(s,t)\in\R{i}{w}$ for some $w\in L(b)$.  Initial and goal states are unchanged.
+\end{definition}
+
+For a transformed word $\pi'$, let $\expand(\pi')$ (\lean{expand}) be its set of
+\emph{expansions}: every old label stays and every new label $b$ is replaced by some word of
+$L(b)$.
+
+\begin{definition}[Soundness, \lean{Sound}]
+$L$ is \emph{sound} for $\Fac$ if every plan $\pi'$ of $\ext{\Fac}{L}$ has an expansion
+$\pi\in\expand(\pi')$ that is a plan of $\Fac$.
+\end{definition}
+
+The converse holds for every $L$: if some expansion of $\pi'$ is a plan of $\Fac$, then $\pi'$
+is a plan of $\ext{\Fac}{L}$ (\lean{isPlan\_extend\_of\_mem\_expand}).  Hence for sound $L$,
+plans correspond via expansion (\lean{isPlan\_extend\_iff}).
+
+\begin{example}[Unsound macro, \lean{not\_sound\_flip}]\label{ex:flip}
+Two factors with states $\{0,1\}$, initial state $0$ and goal $1$.  Label $l_i$ flips factor
+$i$ and is $\tau$ in the other factor, so the task needs both labels.  For $L=\{l_0,l_1\}$ the
+new label has $0\to1$ in both factors (factor $0$ via $l_0$, factor $1$ via $l_1$).  The new
+label alone is therefore a plan, although neither expansion is.
+\end{example}
+
+\section{Exact Characterisation of Sound Macros}
+
+\begin{definition}[Synchronisability, \lean{Synchronisable}]
+$L\subseteq\Lab^*$ is \emph{synchronisable} in $\Fac$ if for all product states $s,m$: if every
+factor $i$ has some $w_i\in L$ with $(s_i,m_i)\in\R{i}{w_i}$, then there is a single $w\in L$
+with $s\xrightarrow{w}m$.
+\end{definition}
+
+\begin{theorem}[\lean{sound\_iff\_synchronisable}]\label{thm:sync}
+$L$ is sound for every choice of initial and goal states iff every $L(b)$ is synchronisable.
+\end{theorem}
+\begin{proof}[Proof sketch]
+($\Leftarrow$) By induction on a transformed plan, replacing each new label by a common word.
+($\Rightarrow$) If synchronisability fails at $(s,m)$, take $s$ as the initial and $m$ as the
+goal state: the one-letter word $b$ is then a plan without a plan among its expansions.
+\end{proof}
+
+\paragraph{Fixed initial and goal states.}  For a fixed task, synchronisation is only needed
+where it matters.  Write $\mathit{Reach}(p,s)$ if $s$ is reached from an initial state by the
+original word $p$, and $\mathit{Acc}(m,v)$ if the transformed word $v$ leads from $m$ to a goal.
+$L$ is \emph{synchronisable at} $\Fac$ (\lean{SynchronisableAt}) if the following holds.
+Whenever $\mathit{Reach}(p,s)$, every factor reaches $m_i$ from $s_i$ by some word of $L(b)$,
+and $\mathit{Acc}(m,v)$, there are a state $s'$ with $\mathit{Reach}(p,s')$, a word $w\in L(b)$
+and a state $t$ with $s'\xrightarrow{w}t$ and $\mathit{Acc}(t,v)$.
+
+\begin{theorem}[\lean{sound\_iff\_synchronisableAt}]\label{thm:syncat}
+For the initial and goal states of $\Fac$, $L$ is sound iff it is synchronisable at $\Fac$.
+\end{theorem}
+
+With a single initial state and deterministic factors, the prefix $p$ can be eliminated
+(\lean{synchronisableAt\_iff\_of\_deterministic}).  Simpler sufficient conditions are:
+\begin{itemize}
+\item synchronisability on pairs of a reachable and a goal-reaching state;
+\item synchronisability on the states satisfying an inductive invariant
+  (\lean{SynchronisableAt.of\_invariant});
+\item synchronisability on all factors except \emph{goal-irrelevant} ones, i.e.\ factors in which
+  every label is always applicable and every state is a goal state
+  (\lean{synchronisableAt\_of\_free}).
+\end{itemize}
+Example~\ref{ex:flip} with factor $1$ unconstrained ($G_1=\{0,1\}$) is sound but not
+synchronisable, not even on reachable/goal-reaching pairs (\lean{half\_sound},
+\lean{half\_not\_reachSync}).
+
+\section{Back-Inference}\label{sec:inference}
+
+Synchronisability depends on the transitions of the factors.  To obtain conditions that only
+depend on \emph{which factors a label affects}, fix a relevance relation $\rel(a,j)$ and assume
+every label $a$ is $\tau$ in every factor $j$ with $\neg\rel(a,j)$ (\lean{RelTau}).  Let
+$\proj{j}{w}$ be the subsequence of $w$ of labels relevant in $j$ (\lean{projR}).  Since all
+other labels are $\tau$ in $j$:
+
+\begin{lemma}[\lean{reach\_projR}]
+$\R{j}{w}=\R{j}{\proj{j}{w}}$.
+\end{lemma}
+
+Factor $j$ thus observes exactly $\proj{j}{w}$.  This is the projection of a word onto a local
+alphabet in Mazurkiewicz trace theory
+\citep{mazurkiewicz-apn1987,diekert-rozenberg-1995}.  Labels without a common relevant factor
+are independent and commute.
+
+\begin{definition}[Back-inference, \lean{Rect}]
+$L$ admits \emph{back-inference} if for every choice of words $(w_j)_{j\in\Idx}$ in $L$, one per
+factor, there is $w\in L$ with $\proj{j}{w}=\proj{j}{w_j}$ for all $j$.
+\end{definition}
+
+Equivalently, the set of projection profiles $\{(\proj{j}{w})_j\mid w\in L\}$ is the Cartesian
+product of its components: what the factors observe can always be reassembled into a single
+underlying label sequence.
+
+\begin{theorem}[\lean{synchronisable\_of\_rect}, \lean{rect\_iff\_free}]\label{thm:rect}
+If $L$ admits back-inference, $L$ is synchronisable (indeed combinable) in every FTS with the
+relevance structure $\rel$.  Conversely, if $L$ is synchronisable in the \emph{free} FTS of
+$\rel$, in which factor $j$ simply records $\proj{j}{w}$, then $L$ admits back-inference.
+\end{theorem}
+
+Back-inference is therefore exactly the property of being a sound macro for every FTS with the
+given relevance structure.  Consequences:
+
+\begin{corollary}
+\begin{enumerate}
+\item Back-inference is closed under concatenation (\lean{Rect.mul}); singletons admit it.
+\item It is not closed under Kleene star: $(l_0l_1)^*$ for labels relevant in different factors
+  fails, since factor $0$ may observe $l_0l_0$ while factor $1$ observes only $l_1$
+  (\lean{not\_rect\_kstar}).
+\item \textbf{Multi-factor labels are mandatory.}  If $c$ is relevant in two different factors
+  and $L$ admits back-inference, all words of $L$ contain $c$ equally often
+  (\lean{Rect.count\_eq}).  In particular $\{\eps,c\}$ fails (\lean{not\_rect\_optional}).
+\item \textbf{Swapping two labels.}  $\{c_1c_2,c_2c_1\}$ admits back-inference iff at most one
+  factor observes both labels (\lean{rect\_pair\_perm\_iff}).
+\end{enumerate}
+\end{corollary}
+
+\paragraph{Partial-order macros.}  The trace class of a word $u$, i.e.\ all words with the same
+projection as $u$ onto every factor, admits back-inference (\lean{rect\_traceClass},
+\lean{synchronisable\_traceClass}).  These are all linearisations of the partial order that
+$u$ induces, where labels without a common relevant factor commute.  The labels may be relevant
+in several factors: every factor observes the same sequence.  A partial-order plan fragment
+\citep{muise-et-al-jair2016} whose ordering constraints arise only from shared factors can thus
+be added as a single macro.
+
+Item~3 explains why optional occurrences, and hence unions, are only possible for labels relevant
+in a single factor.  For specific FTS, an optional multi-factor label $\{\eps,l\}$ is sound iff
+no \emph{mixed} product transition exists, in which some factors stay without applying $l$ while
+others apply it (\lean{synchronisable\_optional\_iff}).
+
+\section{Constructing Sound Macros}
+
+\paragraph{Closure properties.}  Singletons, i.e.\ classical macros, are synchronisable.
+Synchronisable languages are closed under concatenation (\lean{Synchronisable.mul}).  Adding
+words that are simulated, in all factors simultaneously, by a word of the language preserves
+synchronisability (\lean{Synchronisable.of\_subset\_of\_sim}).  Languages whose words all induce
+the same relation in every factor except $i$ are \emph{local to} $i$ (\lean{LocalTo}), and local
+languages are synchronisable.
+
+\paragraph{Closures of local labels.}  If $l$ is local to $i$, then $l^*$, the transitive
+closure $l^+$ and $\{l^n\mid n\in N\}$ for any $N\subseteq\mathbb{N}$ are synchronisable, and so
+is the baked label $l^*l_2$ for every label $l_2$ (\lean{synchronisable\_bake}).  This is the
+macro counterpart of the $\tau$-path reconstruction of \citet{torralba-sievers-ijcai2019}.  For
+$l^+$ locality is more than needed.  Call $l$ \emph{idempotent} in factor $j$ if
+$\R{j}{ll}=\R{j}{l}$.
+
+\begin{theorem}[\lean{LocalTo.plus}, \lean{synchronisable\_plus\_of\_idem}]
+If $l$ is idempotent in every factor $j\ne i$, then $l^+$ is synchronisable.  More generally, if
+$K$ is local to $i$ and its common behaviour outside $i$ is idempotent, then $K^+$ is local to
+$i$.
+\end{theorem}
+
+Idempotent labels include $\tau$-labels, labels that only have self-loops (a precondition
+without effect, \lean{isIdem\_of\_loopOnly}), and labels whose successors do not depend on the
+source state (an effect without precondition, \lean{isIdem\_of\_const}).  For such labels $l^*$
+is \emph{not} synchronisable in general (\lean{not\_synchronisable\_kstar\_idem}).  If all words
+of $K$ act as the identity outside $i$, e.g.\ a flip followed by the flip back, then $K^*$ is
+local to $i$ (\lean{LocalTo.kstar\_of\_id}).
+
+\paragraph{Commuting labels.}  If the labels of $u$ pairwise commute in every factor, all
+permutations of $u$ form a synchronisable macro (\lean{synchronisable\_perm}).  This is the
+commutativity underlying partial-order reduction
+\citep{valmari-petri1989,godefroid-1996,wehrle-helmert-icaps2014}.  Labels local to different
+factors commute (\lean{commute\_of\_tau}).
+
+\paragraph{Label reduction.}  Classes of labels with equal transitions in all factors but one
+form local languages.  Replacing each class by one new label is exact label reduction
+\citep{sievers-et-al-aaai2014} (\lean{label\_reduction\_correspondence}).
+
+\subsection{Single-home labels: trace languages}
+
+Now let every label $a\in A$ have a single home $\home(a)$ (\lean{HomeTau}).  For constraints
+$P_j\subseteq\Lab^*$ on the projections let
+$T(A,P)=\{w\in A^*\mid\forall j:\proj{j}{w}\in P_j\}$ (\lean{traceLang}).
+
+\begin{theorem}[\lean{synchronisable\_traceLang}]\label{thm:trace}
+For finitely many factors every trace language admits back-inference and is synchronisable.
+\end{theorem}
+\begin{proof}[Proof sketch]
+Given words $w_j$ chosen by the factors, the concatenation of all $\proj{j}{w_j}$ has
+projection $\proj{j}{w_j}$ onto every $j$.  It therefore lies in $T(A,P)$ and behaves like
+$w_j$ in factor $j$.
+\end{proof}
+
+\begin{description}
+\item[Union of two labels.] For $l,l'$ with different homes, $P_{\home(l)}=\{\eps,l\}$,
+  $P_{\home(l')}=\{\eps,l'\}$ and $P_j=\{\eps\}$ otherwise give exactly
+  $\{\eps,l,l',ll',l'l\}$ (\lean{mem\_unionLang\_iff}).  One of the two combined words is
+  necessary: $\{\eps,l,l'\}$ is not synchronisable (\lean{not\_synchronisable\_flip\_eps}).
+  One is also sufficient: $\{\eps,l\}\{\eps,l'\}$ is synchronisable
+  (\lean{synchronisable\_orderedUnion}).
+\item[Union of many labels.] With $P_j=\{\eps\}\cup\{a\in A\mid\home(a)=j\}$ we get the
+  \emph{parallel step} of $A$ (\lean{parStep}): at most one label per factor, in any order.  If
+  the labels of $A$ have pairwise different homes, this is exactly the set of all
+  repetition-free words over $A$ (\lean{mem\_parStep\_iff\_of\_injOn}), the $n$-ary union of
+  $l_1,\dots,l_n$.  Labels sharing a home are alternatives of which at most one occurs.  Unlike
+  $\forall$-step and $\exists$-step parallelism \citep{rintanen-et-al-aij2006}, no ordering or
+  interference condition is needed: the order within a factor is inferred from its state change.
+\item[Collapsing local labels.] $P_j=\Lab^*$ gives $A^*$: every sequence of single-home labels is
+  one sound macro (\lean{synchronisable\_kstar\_local}).
+\end{description}
+
+\section{Per-Factor Macros and Weak $\tau$-Labels}
+
+A transformation may also give the new label a different language $L_i(b)$ in each factor $i$,
+while plans are expanded with a global language $L(b)$ (\lean{extendF}).  Back-inference then
+requires that the factor-wise choices can be realised by one global word (\lean{SyncF}).  This
+is again exact for all initial and goal states (\lean{soundF\_iff}), and
+$\ext{\Fac}{L}$ is the special case $L_i(b)=L(b)$.
+
+Per-factor macros capture the weak $\tau$-labels of \citet{torralba-sievers-ijcai2019}.  For a
+weak $\tau$-label $l$ of factor $i$, $l^*$ is not synchronisable, because other factors may use
+the additional, non-loop transitions of $l$.  However, the per-factor macro is sound if it uses
+$K\cdot M$ in factor $i$ and only $M$ elsewhere:
+
+\begin{theorem}[\lean{syncF\_weakBake}]
+Let $K$ consist of words over labels that are weak $\tau$ outside $i$, and let $M$ be
+synchronisable.  The per-factor macro with $L_i=KM$, $L_j=M$ for $j\ne i$, and global language
+$KM$ is sound.
+\end{theorem}
+
+Back-inference re-inserts the $K$-word, and the other factors follow it via their self-loops.
+This is exactly the local $\tau$-path search of the plan reconstruction of
+\citet{torralba-sievers-ijcai2019}, here compiled into the task.  With $M=\{l_2\}$ for every
+label $l_2$, all original labels can be dropped (\lean{weak\_bake\_correspondence}).
+
+\section{Guarded Macros}\label{sec:guarded}
+
+Per-factor macros still give a new label the \emph{full} relation of a language in each factor.
+A \emph{guarded macro} instead gives the new label $b$ an arbitrary relation $E_i(b)$ in each
+factor $i$, typically a subset of $\R{i}{L(b)}$ (\lean{extendE}).  The result is again an FTS:
+the guard is factored, i.e.\ it is a property of single factor states, and no condition on
+product states is introduced.  Back-inference becomes: every combination of guarded transitions,
+one per factor, is realised by one word of $L(b)$ (\lean{SyncE}).  This is again exact for all
+initial and goal states (\lean{soundE\_iff}).  Ordinary and per-factor macros are the special
+cases $E_i(b)=\R{i}{L(b)}$ and $E_i(b)=\R{i}{L_i(b)}$.  If every dropped label $d$ has a new label
+$b$ with $d\in L(b)$ and $\R{i}{d}\subseteq E_i(b)$ for all $i$, transform-then-drop gives a plan
+correspondence (\lean{extendE\_drop\_correspondence}).
+
+Guarded macros are needed to explain transformations used in practice.  Both of the following
+appear in an implementation of FTS-based SAT planning, and both are sound only because their
+transitions form a proper subset of the relation of the underlying language.
+
+\paragraph{Elastic closures.}
+For a label $l$ and a pair $(s,t)$ of factor $i$, let $\Lambda_i(s,t)=\{k\ge 1\mid (s,t)\in
+\R{i}{l^k}\}$.  The guarded macro $l^+$ is sound iff every choice of guarded pairs, one per
+factor, has a common length.  A pair is \emph{elastic} if it is connected by an $l$-path that
+visits a state with an $l$-self-loop.  Its length set contains all sufficiently large $k$
+(\lean{ElasticPair.reach}).  A pair is \emph{stretchable} if its length set contains every
+$k\ge 1$.  Transitions touching an $l$-self-loop are stretchable (\lean{stretchable\_of\_touch}),
+and so are all transitions of an idempotent label (\lean{isIdem\_stretchable}).
+
+\begin{theorem}[\lean{syncE\_elastic}, \lean{syncE\_oneRigid}]
+\label{thm:elastic}
+(1)~With finitely many factors, the guarded $l^+$ whose guards contain only elastic pairs is
+sound, for every label and every FTS.
+(2)~The guarded $l^+$ with the full closure $\R{g}{l^+}$ in one factor $g$ and only stretchable
+pairs elsewhere is sound.
+\end{theorem}
+
+Replacing $l$ by its elastic closure gives a plan correspondence if all transitions of $l$
+touch an $l$-self-loop (\lean{elastic\_correspondence}).  Replacing $l$ by its full closure in
+$g$ and keeping its transitions elsewhere gives one if all transitions outside $g$ are
+stretchable (\lean{rigid\_correspondence}).  Part~(2) generalises the idempotent closure.  Both
+are strictly stronger than ordinary macros.  There are two-factor FTSs in which the elastic
+closure, respectively the one-rigid-factor closure, is sound and adds transitions, while $l^+$
+is not synchronisable, and in which $l$ is idempotent in no factor
+(\lean{not\_synchronisable\_lplus\_elasticEx}, \lean{not\_synchronisable\_lplus\_rigidEx},
+\lean{rigidEx\_not\_idem}).  Only factors with two or more \emph{rigid} pairs remain
+problematic, because their exact lengths would have to agree.
+
+\paragraph{Guarded union.}
+Consider labels $A$ with pairwise different homes.  Each member only has self-loops outside its
+home, and it is the identity in the homes of the other members.  Outside the homes all members
+have the \emph{same} transitions, which form a common guard (a precondition) on other factors.
+The union label has, in every factor, the union of the members' transitions (\lean{unionE}).
+
+\begin{theorem}[\lean{syncE\_guardedUnion}, \lean{guardedUnion\_correspondence}]
+\label{thm:gunion}
+The guarded union with expansion language $\{w\in A^*\mid w$ repetition-free$\}$ is sound.
+Adding it and dropping the members gives a plan correspondence.
+\end{theorem}
+
+Back-inference fires, in any order, the members whose home changed.  If no home changed, the
+step is a no-op on the homes, and the guard only restricts the remaining factors to states with
+the common self-loops.  Single-home labels with distinct homes satisfy the conditions
+(\lean{guardedUnion\_of\_homeTau}), so this generalises the $n$-ary union.  It does so strictly:
+with a guard factor, the ordinary union macro is not synchronisable, because it also contains
+the empty word with the identity relation on the guard factor
+(\lean{not\_synchronisable\_nodup\_unionEx}).
+
+\paragraph{Goal relaxation and selective baking.}
+Let a label be \emph{local} if it is $\tau$ outside some factor.  Relaxing the goal of factor
+$i$ to all states from which a goal is reachable by local labels of $i$ preserves plan
+existence.  A relaxed plan followed by local words of all factors is a plan
+(\lean{relaxGoal}, \lean{exists\_isPlan\_of\_relaxGoal}).  \emph{Selective baking} bakes the local
+words of factor $i$ only into labels that are not $\tau$ in $i$.  Elsewhere the label stays
+unchanged.  All local labels and all original labels are then dropped.
+
+\begin{theorem}[\lean{selective\_bake\_correspondence}]
+\label{thm:selbake}
+Every plan of the selectively baked task with relaxed goal expands, followed by local words, to
+a plan.  Every solvable task stays solvable.
+\end{theorem}
+
+Completeness rests on a lag invariant (\lean{sel\_key}).  In every factor, the transformed run
+lags behind the original one by a local word of that factor.  A local label only increases the
+lag of its factor.  A non-local label catches up in the factors where it is not $\tau$ and
+commutes with the lag where it is $\tau$.  At the end, the remaining lag is absorbed by the
+relaxed goal.  Compared to baking into all labels, selective baking adds a subset of the
+transitions and no baked local labels.  It is therefore a smaller task, and it needs the goal
+relaxation.  Because the expansion reorders local labels, plans correspond only up to this
+reordering: $\pi$ itself is in general not an expansion of the transformed plan.
+
+\paragraph{Weak selective baking.}
+A label is \emph{weakly local} to factor $i$ if, in every other factor, it has a self-loop in
+every state; it may also have further transitions there.  Its moves in factor $i$ can still be
+baked into the $\tau$-successors of the remaining labels, but the label itself must be kept, as its
+other transitions may be needed.  With the weak local words in the expansion language, the goal
+relaxation and the correspondence carry over (\lean{weak\_selective\_bake\_correspondence}).
+
+\paragraph{Periodic closures.}
+Length sets of finite factors are eventually periodic.  If every guard pair of factor $i$ is
+realised by $l^n$ for all large $n$ in one residue class modulo $p_i$, and the periods $p_i$ are
+pairwise coprime, the guarded $l^+$ is sound by the Chinese remainder theorem
+(\lean{syncE\_periodic}).  With period~$1$ this says: if each guard pair is realised by $l^n$ for all large~$n$, the guarded $l^+$ is sound (\lean{syncE\_eventually}).  This covers mixtures of elastic pairs and stretchable pairs of idempotent factors.  Elastic closures are the case $p_i=1$.  Equal periods break this: a
+label that flips two factors has no sound $l^+$, because one factor may need an even and the
+other an odd number of flips (\lean{not\_synchronisable\_lplus\_flip2}).
+
+\paragraph{Unions with alternatives.}
+Members may share a home if at most one member per home fires.  With expansion language
+$\{w\in A^*\mid \home$ is injective on $w\}$, the guarded union stays sound and droppable
+(\lean{syncE\_guardedUnionAlt}, \lean{guardedUnionAlt\_correspondence}).  The case with distinct
+homes is a special case (\lean{GuardedUnion.alt}).
+
+\paragraph{Compatibility with $\exists$-step encodings.}
+SAT encodings with $\exists$-step semantics fix a total order on labels, and every step is a
+strictly increasing sequence of labels \citep{rintanen-et-al-aij2006}.  An implementation keeps
+the union in place: a representative member $r$ receives the union of the transitions and the
+other members are removed.  If the members form an interval of the label order and
+$r$ is a member, every $\exists$-step plan of makespan $N$ yields one of the transformed task
+(\lean{hasExStepPlan\_unionInPlace}).  The members of each step then form a contiguous block,
+which collapses into $r$ at the block's position.  The union therefore never increases the
+makespan.  Closures and other in-place transformations that only add transitions trivially
+preserve $\exists$-step plans.
+
+\section{Dropping Labels}
+
+Dropping all labels outside $K$ yields $\restr{\Fac}{K}$ (\lean{restrict}).  Dropping is
+\emph{sound} (\lean{DropSound}) if every plan $\pi$ has a plan over $K$ that arises from $\pi$ by
+keeping the labels of $K$ and replacing every dropped label by a word over $K$.
+
+\begin{theorem}[\lean{safe\_drop\_iff}]
+Dropping is sound for every choice of initial and goal states iff every product transition
+$s\xrightarrow{d}t$ of a dropped label $d$ can be replaced by a product run over $K$ from $s$ to
+$t$.
+\end{theorem}
+
+\begin{theorem}[\lean{dropSound\_iff\_droppableAt}]
+For fixed initial and goal states, dropping is sound iff the following holds.  Whenever $s$ is
+reached by a word $p$ over $K$, $s\xrightarrow{d}m$ for a dropped $d$, and the original word $v$
+leads from $m$ to a goal, then some $s'$ reached by $p$ has a word over $K$ to a state $t$ from
+which some replacement of $v$ leads to a goal.
+\end{theorem}
+
+Sufficient factored conditions: every dropped $d$ is \emph{covered} by a synchronisable language
+of words over $K$, i.e.\ every transition of $d$ in a factor is matched in that factor by such a
+word (\lean{exists\_plan\_over\_of\_sync\_cover}).  Instances are domination by a kept label or a
+word over $K$, labels with only self-loops (covered by $\eps$), dead labels, and, after a
+transformation, old labels $d$ with $d\in L(b)$ (covered by $b$).  These generalise the pruning
+of dead and dominated labels in merge-and-shrink reformulation
+\citep{torralba-sievers-ijcai2019,torralba-ijcai2017}.
+
+\paragraph{Dropping modulo simulation.}
+Covers need not reach the same state.  Let $\preceq_i$ be preorders on the factor states that
+form a simulation for the kept labels $K$ and are upward closed for goals: if $s\preceq_i s'$ and
+$s\xrightarrow{a}t$ with $a\in K$, then $s'\xrightarrow{a}t'$ for some $t'$ with $t\preceq_i t'$,
+and goals are closed upwards.  If every dropped $d$ has a word $u_d$
+over $K$ such that every $d$-transition $s\to t$ of factor $i$ is matched by $s\xrightarrow{u_d}t'$
+with $t\preceq_i t'$, then dropping preserves plan existence
+(\lean{exists\_plan\_over\_of\_sim}, \lean{droppable\_of\_sim}).  This is label dominance in the
+sense of \citet{torralba-ijcai2017}.  Equality (\lean{isSim\_eq}) recovers the exact
+domination rule.
+
+\section{Transform, Then Drop}
+
+\begin{theorem}[\lean{extend\_drop\_correspondence}]\label{thm:corr}
+Let every $L(b)$ be synchronisable and let $D$ be a set of original labels with
+$d\in L(b_d)$ for some $b_d$.  Then the plans of $\restr{(\ext{\Fac}{L})}{\overline{D}}$
+correspond to those of $\Fac$.  Every plan of the transformed task has an expansion that is a
+plan of $\Fac$, and every plan of $\Fac$ is an expansion of a plan of the transformed task.
+\end{theorem}
+
+Instances with plan correspondence:
+\begin{description}
+\item[Closure] $l$ local to $i$ (or idempotent outside $i$): add $l^+$, drop $l$
+  [\lean{closure\_correspondence}, \lean{idem\_closure\_correspondence}].
+\item[Baking] $l$ local to $i$: add $l^*l_2$ for every $l_2$ and drop all original labels
+  [\lean{bake\_correspondence}].  More generally $P\,l_2\,Q$ for synchronisable $P,Q\ni\eps$
+  [\lean{bake\_general\_correspondence}], and for weak $\tau$-labels per factor
+  [\lean{weak\_bake\_correspondence}].
+\item[Union] add $\{\eps,l,l',ll',l'l\}$ or the union of any set of labels, drop them
+  [\lean{union\_correspondence}, \lean{multiUnion\_correspondence}].
+\item[Label reduction] replace classes of locally equivalent labels by one label each
+  [\lean{label\_reduction\_correspondence}].
+\end{description}
+
+\paragraph{Compression to synchronisation points.}  Let $A$ be the single-home labels.  Add the
+macro $A^*$ and, for every label $c$, the macro $A^*c$, and drop all original labels.
+
+\begin{theorem}[\lean{phase\_correspondence}]\label{thm:phase}
+Plans correspond.  Moreover every plan $\pi$ of $\Fac$ is the expansion of a plan of the
+transformed task of length at most $1+|\{k\mid\pi_k\notin A\}|$.
+\end{theorem}
+
+The plan length thus becomes the number of synchronising labels, i.e.\ labels relevant in
+several factors.  All movement of a single factor between two synchronisations is collapsed
+into the next synchronising label.  This is the transformation analogue of star-topology
+decoupled search, which keeps leaf paths between center actions implicit
+\citep{gnad-hoffmann-aij2018,speck-gnad-icaps2024}.  For SAT planning the required horizon
+shrinks accordingly.  More generally, a plan of $\Fac$ splitting into $k$ words of $L(b)$ yields
+the plan $b^k$ (\lean{isPlan\_extend\_replicate}).
+
+\paragraph{A completeness threshold from SCCs.}
+Let $r_j$ be a rank on the states of factor $j$ that never increases along transitions.  The
+number of states reachable from a state is such a rank, and it strictly decreases exactly along
+transitions that leave an SCC (\lean{sccRank\_mono}, \lean{sccRank\_lt}).  If every label outside
+$A$ strictly decreases the rank of some factor, e.g.\ it has no transition inside an SCC there,
+then any run contains at most $\sum_j r_j(s_j)$ such labels (\lean{dcount\_le\_sum\_rank}).
+Combined with Theorem~\ref{thm:phase}:
+
+\begin{theorem}[\lean{phase\_horizon}]\label{thm:horizon}
+Under these conditions, a task is solvable iff its compressed task has a plan of length at most
+$1+B$, where $B$ bounds $\sum_j r_j$ on the initial states.
+\end{theorem}
+
+For SAT planning this is a completeness threshold in the sense of bounded model checking
+\citep{kroening-strichman-vmcai2003,baumgartner-et-al-cav2002}: if the compressed task has no
+plan of length $1+B$, the task is unsolvable.  The longest path in the SCC condensation gives a
+tighter rank and is computed in linear time.
+
+\paragraph{Iteration.}  Sound transformations compose (\lean{Sound.trans}).  Old labels keep
+their $\tau$-status, and a nonempty macro over labels local to $i$ is again local to $i$
+(\lean{homeTau\_extend}), so closures, unions and phase macros can be applied to new labels
+again.  Merging factors \citep{helmert-et-al-jacm2014} preserves plans and synchronisability
+(\lean{isPlan\_merge\_iff}, \lean{Synchronisable.merge}) and can turn multi-factor labels into
+single-home ones; we do not rely on it here.
+
+\section{Complexity of Recognising Sound Macros}
+
+For finite factors and a regular macro language given by an automaton, synchronisability is
+decidable.  Structural back-inference, however, is not.
+
+\begin{theorem}\label{thm:pspace}
+Deciding whether a regular language $L$ is synchronisable in a finite FTS is PSPACE-complete.
+\end{theorem}
+\begin{proof}
+Membership: a counterexample is a pair $(s,m)$ such that each factor can go from $s_i$ to $m_i$
+by a word of $L$ (a polynomial check per factor), but no common word exists.  The latter is
+non-reachability in the product of the factors with an automaton for $L$, which is in PSPACE.
+Hardness: we reduce from intersection non-emptiness of DFAs $D_1,\dots,D_n$, $n\ge 2$
+\citep{kozen-focs1977}.  Factor $i$ consists of $D_i$ plus fresh states $z_i,a_i,f_i$ and
+transitions $z_i\xrightarrow{\#}q_0^i$, $q\xrightarrow{\$}f_i$ for accepting $q$,
+$q_0^i\xrightarrow{\flat_i}a_i\xrightarrow{\$}f_i$.  Let
+$L=\#(\Sigma\cup\{\flat_1,\dots,\flat_n\})^*\$$.  Since $\#$ only leaves $z_i$ and $\$$ only enters
+$f_i$, the premise of synchronisability holds exactly for $s=z$, $m=f$, and it does hold there
+(witnesses $\#\flat_i\$$).  A common word cannot contain $\flat_i$, because $\flat_i$ has no
+transition in any other factor.  It is therefore $\#u\$$ with $u\in\bigcap_i L(D_i)$.  Hence $L$ is
+synchronisable iff the intersection is nonempty.
+\end{proof}
+
+\begin{theorem}\label{thm:undec}
+Deciding back-inference (\lean{Rect}), or equivalently soundness in every FTS of a given
+relevance structure (Theorem~\ref{thm:rect}), is undecidable for regular languages, already for
+two factors.
+\end{theorem}
+\begin{proof}
+Let the labels $X$ be relevant only in factor $1$ and the labels $Y$ only in factor $2$.  The
+projection profiles of regular languages over $X\cup Y$ are exactly the rational relations
+$R\subseteq X^*\times Y^*$ \citep{berstel-1979}, and $\mathit{Rect}(L)$ states that the profile
+relation equals the product of its domain and range.  We reduce from the universality of
+rational relations, which is undecidable for $|X|,|Y|\ge 2$ \citep{fischer-rosenberg-jacm1968}.
+Given $R$, fix $x\in X$ and $y\in Y$ and let
+$R'=\{(xu,yv)\mid (u,v)\in R\}\cup X^*\times\{\eps\}\cup\{\eps\}\times Y^*\cup
+\{(u,v)\in X^+\times Y^+\mid u\notin xX^*\lor v\notin yY^*\}$.  $R'$ is rational, and its domain
+and range are $X^*$ and $Y^*$.  Hence $R'$ is rectangular iff $R'=X^*\times Y^*$ iff $R$ is
+universal.
+\end{proof}
+
+For finite languages, $\mathit{Rect}$ is decidable in polynomial time: compare the number of
+projection profiles with the product of the numbers of projections.  In practice one therefore
+uses sufficient, local criteria, which is what the transformations of
+Sections~\ref{sec:guarded} and~9 provide.
+
+\section{Non-Examples}
+
+All of the following are proved in Lean.
+\begin{itemize}
+\item $\{l_0,l_1\}$ and $\{\eps,l_0,l_1\}$ for labels local to different factors
+  (\lean{not\_sound\_flip}, \lean{not\_synchronisable\_flip\_eps}): unions need combined words.
+\item Prefix closures $\{\eps,l_0,l_0l_1\}$ (\lean{prefix\_not\_synchronisable}).
+\item $l^*$ for an idempotent non-$\tau$ label (\lean{not\_synchronisable\_kstar\_idem}).
+\item $(l_0l_1)^*$ (\lean{not\_rect\_kstar}) and optional multi-factor labels
+  (\lean{not\_rect\_optional}).
+\end{itemize}
+
+\section{Implementation}\label{sec:impl}
+
+We implemented the transformations as task transformations in an FTS-based SAT planner built on Fast
+Downward \citep{helmert-jair2006}.  They run as a pipeline after the construction of the (possibly merged
+and shrunk) FTS, and each one comes with a plan reconstruction.
+\begin{itemize}
+\item \emph{Selective $\tau$-baking} with goal relaxation (Theorem~\ref{thm:selbake}), optionally with
+  weakly local labels.
+\item \emph{Label pruning} drops dead labels, labels with only self-loops, and labels whose transitions
+  are contained in those of another label in every factor.  The last case is the simulation drop
+  with the identity relation (\lean{isSim\_eq}).
+\item \emph{Closures} (Theorem~\ref{thm:elastic}).  Labels that are rigid in several factors optionally
+  receive a new label with their elastic closure, which is sound by \lean{syncE\_eventually}.
+\item \emph{Guarded unions}, optionally with alternatives (Theorem~\ref{thm:gunion}).
+\item The \emph{SCC completeness threshold} (Theorem~\ref{thm:horizon}).  If every label is crossing,
+  the search reports unsolvability once all lengths up to the bound are unsatisfiable.  All lengths
+  are needed because encodings that force an action per step only exclude plans of exactly that
+  length.
+\end{itemize}
+
+We tested the implementation for correctness rather than performance.  We used 25 small IPC and FTS
+benchmark tasks with three front ends (atomic FTS, label reduction with shrinking, merge-and-shrink)
+and 140 random SAS tasks with known solvability, under up to 26 pipelines.  Every plan was validated
+against the original task, and every unsolvability claim was checked against breadth-first search on
+the random tasks.  No invalid plan and no wrong unsolvability claim occurred.  The tests also exposed
+two defects in the existing code.  A factor with a single state made the state packer loop forever.
+A factor that cannot reach its goal was reported as an error instead of a proof of unsolvability.
+On the benchmarks, unions and the completeness threshold fire regularly.  Label pruning fires mostly on the random tasks.  Weakly local
+labels and new elastic labels are rare.  They need label reduction or merging to create labels with
+several transitions per factor.
+
+\section{Related Work}
+
+Macro operators have a long history in planning and search
+\citep{korf-aij1985macro,botea-et-al-jair2005,coles-smith-jair2007,newton-et-al-icaps2007}.
+Their theoretical role was studied by \citet{chen-gimenez-wollic2009} and
+\citet{jonsson-jair2009}.  \citet{haslum-ijcai2007} removes state variables by composing actions,
+which is a form of macro compilation.  These works operate on STRIPS/SAS$^+$ actions, where a
+macro is a single sequence.  In an FTS, a macro may stand for a \emph{set} of sequences whose
+choice is resolved factor-wise, which is the source of the synchronisation problem studied here.
+Merge-and-shrink transformations \citep{sievers-helmert-jair2021} include label reduction
+\citep{sievers-et-al-aaai2014}, bisimulation shrinking \citep{nissim-et-al-ijcai2011} and the
+$\tau$-based weak bisimulation and pruning of task reformulation
+\citep{torralba-sievers-ijcai2019}, building on \citet{milner-1980} and
+\citet{hoffmann-et-al-ecai2014}.  Our transformations keep the factors intact and change only the
+labels.  Trace theory \citep{mazurkiewicz-apn1987,diekert-rozenberg-1995} and partial-order
+reduction \citep{godefroid-1996,wehrle-helmert-icaps2014} exploit the same independence of
+actions as our trace languages and phase compression.  Factored planning
+\citep{amir-engelhardt-ijcai2003,brafman-domshlak-aaai2006} and decoupled search
+\citep{gnad-hoffmann-aij2018} exploit the same separation into local and synchronising
+behaviour.  Formal verification of results on factored systems has been carried out before for
+diameter bounds \citep{abdulaziz-et-al-itp2015}.
+
+\section{Formalisation}
+
+\begin{table}[t]
+\centering\small
+\begin{tabularx}{\columnwidth}{@{}lX@{}}
+\toprule
+Result & Lean name (namespace \lean{FTS}) \\
+\midrule
+Thm.~\ref{thm:sync} & \lean{sound\_iff\_synchronisable} \\
+Thm.~\ref{thm:syncat} & \lean{sound\_iff\_synchronisableAt} \\
+Thm.~\ref{thm:rect} & \lean{rect\_iff\_free}, \lean{synchronisable\_of\_rect} \\
+Thm.~\ref{thm:trace} & \lean{synchronisable\_traceLang} \\
+$n$-ary union & \lean{mem\_parStep\_iff\_of\_injOn} \\
+Per-factor macros & \lean{soundF\_iff}, \lean{syncF\_weakBake} \\
+Guarded macros & \lean{soundE\_iff}, \lean{extendE\_drop\_correspondence} \\
+Thm.~\ref{thm:elastic} & \lean{syncE\_elastic}, \lean{syncE\_oneRigid} \\
+Thm.~\ref{thm:gunion} & \lean{guardedUnion\_correspondence} \\
+Thm.~\ref{thm:selbake} & \lean{selective\_bake\_correspondence} \\
+Simulation drop & \lean{droppable\_of\_sim} \\
+Thm.~\ref{thm:horizon} & \lean{phase\_horizon} \\
+Periodic / $\exists$-step & \lean{syncE\_periodic}, \lean{hasExStepPlan\_unionInPlace} \\
+Drop (all / fixed) & \lean{safe\_drop\_iff}, \lean{dropSound\_iff\_droppableAt} \\
+Thm.~\ref{thm:corr} & \lean{extend\_drop\_correspondence} \\
+Thm.~\ref{thm:phase} & \lean{phase\_correspondence} \\
+\bottomrule
+\end{tabularx}
+\caption{Central results and their Lean names.}
+\label{tab:lean}
+\end{table}
+
+The development consists of the modules \lean{Transform}, \lean{TransformAt}, \lean{Drop},
+\lean{DropAt}, \lean{Catalogue}, \lean{Trace}, \lean{More}, \lean{Merge}, \lean{Phase},
+\lean{PerFactor}, \lean{Inference}, \lean{Guarded} and \lean{OpenQuestions} of the library \lean{FtsSat}.  Table~\ref{tab:lean} lists
+the central theorems.  Languages are Mathlib's \lean{Language}, and factors are Mathlib
+\lean{NFA}s.  Trace languages, elastic closures and goal relaxation assume finitely many factors; with infinitely many factors the
+common word could have to be infinite.
+
+\section{Conclusion}
+
+A macro label in an FTS is sound iff the underlying label sequence can be inferred back from the
+factors' state changes.  We made this precise as synchronisability, relativised it to fixed
+tasks, and characterised it structurally via projections.  Admissible macros are built from
+local pieces: closures of local and idempotent labels, trace languages of single-home labels
+(including $n$-ary unions and parallel steps), mandatory synchronising labels, and per-factor
+macros for weak $\tau$-labels, and guarded macros (elastic closures, guarded unions).  Combined with dropping covered labels, these give
+plan-preserving transformations.  The strongest of them compresses every plan to its
+synchronisation points.  Length sets answer the closure question (elastic, rigid and periodic closures).
+Unions remain compatible with $\exists$-step encodings when their members are contiguous in the
+label order, and the SCC structure of factors yields a completeness threshold for compressed
+plans.  Recognising sound macros is PSPACE-complete for concrete tasks and undecidable
+structurally (Theorems~\ref{thm:pspace} and~\ref{thm:undec}); the complexity results are proved on
+paper, everything else in Lean.
+
+\bibliography{abbrv,extra,aaai2027,crossref,transformations}
+
+\end{document}

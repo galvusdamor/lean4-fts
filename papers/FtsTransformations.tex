@@ -1,0 +1,548 @@
+\documentclass[letterpaper]{article} % DO NOT CHANGE THIS
+\usepackage[submission]{aaai2027}  % DO NOT CHANGE THIS
+\usepackage[hyphens]{url}  % DO NOT CHANGE THIS
+\usepackage{graphicx} % DO NOT CHANGE THIS
+\urlstyle{rm} % DO NOT CHANGE THIS
+\def\UrlFont{\rm}  % DO NOT CHANGE THIS
+\usepackage{natbib}  % DO NOT CHANGE THIS AND DO NOT ADD ANY OPTIONS TO IT
+\usepackage{caption} % DO NOT CHANGE THIS AND DO NOT ADD ANY OPTIONS TO IT
+\frenchspacing  % DO NOT CHANGE THIS
+
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{amsmath}
+\usepackage{amsthm}
+\usepackage{amssymb}
+\usepackage{xspace}
+
+\pdfinfo{
+/TemplateVersion (2027.1)
+}
+
+\setcounter{secnumdepth}{2}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\newtheorem{lemma}[theorem]{Lemma}
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}
+\newtheorem{example}{Example}
+
+\newcommand{\lean}[1]{\texttt{\small #1}}
+\newcommand{\leant}[1]{\texttt{#1}}
+\newcommand{\Lab}{\mathcal{L}}
+\newcommand{\NewLab}{\mathcal{B}}
+\newcommand{\Fac}{\Theta}
+\newcommand{\Idx}{I}
+\newcommand{\R}[2]{R_{#1}(#2)}
+\newcommand{\ext}[2]{#1^{+#2}}
+\newcommand{\restr}[2]{#1|_{#2}}
+\newcommand{\eps}{\varepsilon}
+\newcommand{\proj}[2]{\mathit{pr}_{#1}(#2)}
+\newcommand{\Plans}{\mathit{Plans}}
+\newcommand{\Emul}{\sqsupseteq}
+\newcommand{\EmRef}{\mathrm{Em}}
+\newcommand{\Del}{\mathrm{Del}}
+\newcommand{\Ren}{\mathrm{Ren}}
+\newcommand{\Exp}{\mathrm{Exp}}
+\newcommand{\Top}{\top}
+
+\title{Notions of Transformation for Factored Transition Systems:\\
+A Machine-Checked Account}
+\author{Anonymous}
+\affiliations{}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Planners based on factored transition systems (FTS) transform the task before search: they
+merge and shrink factors, reduce, unite and bake labels, and prune transitions.  These
+transformations relate the plans of the original and the transformed task in quite different
+ways, which matters for SAT-based planning, where both the size of the task and the length of
+its plans determine the size of the formulas.  We classify transformations by two relations
+between plans: how a plan of the transformed task is \emph{reconstructed} into a plan of the
+original one, and how plans of the original task are \emph{preserved}.  Three results carry the
+classification.  (1)~A macro label is sound iff its language is \emph{synchronisable}; deciding
+this is PSPACE-complete for a given task and undecidable for all (possibly infinite) FTSs with a
+given relevance structure.  (2)~Replacing a factor by any automaton it weakly simulates, up to moves that are
+invisible to the other factors, admits reconstruction by a search in that factor alone, which we
+prove sound.
+(3)~\emph{Collapse}, which bakes the local labels of a factor into the others and quotients the
+factor by a bisimulation computed by partition refinement, is an instance of~(2).  From these we
+classify some twenty transformations, among them the steps of a merge-and-shrink based
+reformulation used for SAT planning.  The definitions, the classification and all theorems
+except PSPACE-completeness are machine-checked in Lean~4 with Mathlib.
+\end{abstract}
+
+\section{Introduction}
+
+Factored transition systems represent a planning task as a family of labelled transition
+systems (\emph{factors}) over a common label set whose synchronised product is the state
+space.  They underlie merge-and-shrink \citep{helmert-et-al-jacm2014,sievers-helmert-jair2021},
+task reformulation \citep{torralba-sievers-ijcai2019}, and recent SAT encodings
+\citep{filipe-et-al-ijcai2026}.  SAT-based planning \citep{kautz-selman-aaai1996} searches for
+plans up to a horizon, so the size of the FTS and the length of its plans both determine the
+size of the formulas.  It is therefore attractive to transform the FTS before encoding it.
+
+Transformations relate plans in different ways.  Merging keeps the set of plans.  Macros
+\citep{korf-aij1985macro,botea-et-al-jair2005} introduce new labels that are expanded
+afterwards.  Weak-bisimulation shrinking and $\tau$-baking \citep{torralba-sievers-ijcai2019}
+only preserve plan \emph{existence}, and reconstructing a plan requires a search.  In an FTS
+each of these is subtle, because the factors choose independently how to realise a step: a
+macro whose factors realise it by different label sequences creates spurious plans.
+
+\paragraph{Contributions.}
+We introduce a framework in which a transformation is described by a pair of relations between
+plans, one for reconstruction and one for completeness (Section~\ref{sec:framework}).  Within it
+we prove three main results: an exact characterisation of sound macro labels together with its
+complexity (Section~\ref{sec:macros}); a replacement principle for factors, which admits
+reconstruction by a search confined to the replaced factor (Section~\ref{sec:replace}); and
+\emph{collapse}, a new transformation whose admissibility test is a partition refinement on a
+single factor (Section~\ref{sec:collapse}).  We classify some twenty transformations in this
+framework (Table~\ref{tab:catalogue}), including every step of the \texttt{mtauun} front end of
+an FTS-based SAT planner.  Definitions, classification and theorems are formalised in Lean~4;
+Section~\ref{sec:formal} states precisely what is and what is not machine-checked.  We consider
+satisficing planning throughout; action costs play no role.
+
+\section{Preliminaries}
+
+\begin{definition}[FTS]
+An FTS $\Fac=(\Fac_i)_{i\in\Idx}$ over the labels $\Lab$ consists of factors
+$\Fac_i=(S_i,T_i,I_i,G_i)$ with states $S_i$, transitions $T_i\subseteq S_i\times\Lab\times S_i$,
+initial states $I_i\subseteq S_i$ and goal states $G_i\subseteq S_i$.  For $w\in\Lab^*$ let
+$\R{i}{w}\subseteq S_i\times S_i$ be the relation induced by $w$ in $\Fac_i$, and write
+$s\xrightarrow{w}t$ for product states $s,t$ if $(s_i,t_i)\in\R{i}{w}$ for all $i$.  A
+\emph{plan} is a word $\pi$ with $s\xrightarrow{\pi}t$ for some $s\in\prod_iI_i$ and
+$t\in\prod_iG_i$; $\Plans(\Fac)$ is the set of plans.
+\end{definition}
+
+Factors are Mathlib NFAs; they may be nondeterministic and have several initial states.  A label
+$l$ is a \emph{$\tau$-label} of factor $j$ if $\R{j}{l}$ is the identity, and \emph{weak $\tau$}
+in $j$ if it has a self-loop on every state of $j$, possibly with further transitions.  A label
+is \emph{local} to $i$ if it is $\tau$ in every factor $j\neq i$ \citep{hoffmann-et-al-ecai2014}.
+For a factor $j$ and a set $D$ of labels local to $j$, words over $D$ are \emph{padding}: they
+move $j$ and leave every other factor unchanged.
+
+\begin{example}[Running example]\label{ex:run}
+A truck moves on a strongly connected road graph $V$ and delivers packages.  The truck factor
+$\Fac_T$ has states $V$ and labels $\mathit{drive}(x,y)$, which are local to $T$.  The factor of
+package $p$ has states $V\cup\{\mathit{in}\}$; $\mathit{load}(p,x)$ moves it from $x$ to
+$\mathit{in}$ and $\mathit{unload}(p,x)$ back, and both have a self-loop at $x$ in $\Fac_T$ and no
+other transition there.  Drive actions make up most of every plan, although only loads and
+unloads synchronise factors.
+\end{example}
+
+\section{Reconstruction and Completeness}\label{sec:framework}
+
+Let $\Fac'$ (labels $\Lab'$) be obtained from $\Fac$ (labels $\Lab$); factors and labels may
+differ.
+
+\begin{definition}[\lean{SoundBy}, \lean{CompleteBy}]\label{def:notions}
+For $R\subseteq\Lab'^*\times\Lab^*$, $\Fac'$ \emph{reconstructs along} $R$ if every plan $\pi'$ of
+$\Fac'$ has a plan $\pi$ of $\Fac$ with $R(\pi',\pi)$.  $\Fac'$ is \emph{complete along} $R$ if every
+plan $\pi$ of $\Fac$ has a plan $\pi'$ of $\Fac'$ with $R(\pi',\pi)$.
+\end{definition}
+
+Both notions are monotone in $R$, and they compose: if $\Fac''$ reconstructs into $\Fac'$ along
+$R_1$ and $\Fac'$ into $\Fac$ along $R_2$, then $\Fac''$ reconstructs into $\Fac$ along
+$R_1\circ R_2$, and likewise for completeness (\lean{SoundBy.trans}, \lean{CompleteBy.trans}).
+Any reconstruction together with any completeness statement preserves solvability
+(\lean{solvable\_iff}), and solvability preservation is exactly the case $R=\Top$, the full
+relation.  The relations we need are, roughly from strong to weak:
+\begin{description}
+\item[$=$] identical plans; reconstruction along $=$ means $\Plans(\Fac')\subseteq\Plans(\Fac)$.
+\item[$\Ren_r$, $\Del_D$] $\pi'=r(\pi)$ for a label renaming $r$, or $\pi'$ is $\pi$ without the
+  labels in $D$.  Completeness along them implies that shortest plans do not get longer.
+\item[$\Exp_L$] $\pi$ is an \emph{expansion} of $\pi'$: every new label $b$ in $\pi'$ is replaced
+  by a word of a language $L(b)\subseteq\Lab^*$ (macro labels).
+\item[$\EmRef_j$] $\pi=w_0w_1\cdots w_nw_g$, where $w_k$ can do in every factor $i\neq j$ whatever
+  the $k$-th label of $\pi'$ does there, and $w_0,w_g$ can do nothing there
+  (Definition~\ref{def:emul}).  This relation is used only when $\Fac'$ has the labels of $\Fac$
+  and differs from $\Fac$ only in factor $j$ (or a merged group); it depends on $\Fac$ through its
+  other factors, so in a composition each $\EmRef$ step refers to its own source FTS.  Any word
+  of this shape that factor $j$ accepts is a plan of $\Fac$ (Lemma~\ref{lem:extract}), so the
+  words are found by a search in factor $j$ alone.
+\item[$\Top$] solvability only.
+\end{description}
+We also write $\Exp_L\circ\mathrm{perm}$ for ``expands to a permutation of $\pi$'', and
+$\Exp_L$+suffix for ``$\pi$ is an expansion of $\pi'$ followed by local words of every factor''.
+The order is only partial, and we claim just the inclusions we prove: identical plans imply
+$\EmRef_j$ (\lean{emRef\_of\_eq}) and refinement by singletons (\lean{langRef\_singleton\_of\_eq}),
+and every relation implies $\Top$.
+Table~\ref{tab:catalogue} classifies all transformations of this paper by the pair (reconstruction,
+completeness).  Every row is a Lean theorem \lean{cls\_*} in module \lean{Notions}.  The two
+directions are independent: dominance pruning reconstructs along $=$ but is complete only along
+a renaming, and collapse is complete along a deletion but reconstructs only along $\EmRef_j$.
+Neither direction alone preserves solvability.  The relations make the cost of reconstruction
+explicit: $=$, $\Ren$ and $\Del$ need none, $\Exp$ a fixed substitution, and $\EmRef_j$ a path
+search in one factor per step.  Composition yields the reconstruction of a pipeline from those
+of its steps.
+
+\begin{table*}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{@{}l l l X l@{}}
+\toprule
+Transformation & Reconstr. & Complete & Condition & Lean (\leant{cls\_}$\cdot$) \\
+\midrule
+Merging factors & $=$ & $=$ & none & \leant{merge} \\
+Dead states; blocked labels & $=$ & $=$ & none & \leant{trim}, \leant{killLabels} \\
+Pruning transitions mod.\ simulation & $=$ & $=$ & $(s,a,t)$ dominated by kept $(s,a,t')$, $t\preceq t'$ & \leant{prune} \\
+Dropping a determined factor & $=$ & $=$ & homomorphic image of the others on an invariant & \leant{dropFactor\_exact} \\
+Label dominance mod.\ simulation & $=$ & $\Ren_{\mathit{dom}}$ & $d$-transitions dominated by $\mathit{dom}(d)$-transitions & \leant{dominance} \\
+Dropping labels (padded dominance) & $=$ & $\Top$ & $d$ realised by $p_d\,\mathit{dom}(d)\,q_d$, padding $p_d,q_d$ & \leant{paddedDominance} \\
+\midrule
+Synchronisable macro labels & $\Exp_L$ & $\Exp_L$ & every $L(b)$ synchronisable (exact, Thm.~\ref{thm:sync}) & \leant{extend} \\
+Transform, then drop & $\Exp_L$ & $\Exp_L$ & dropped $d$ has $d\in L(b)$ & \leant{extend\_drop} \\
+Forced contraction $k\mapsto kl$ & $\Exp_L$ & $\Exp_L\circ$perm. & $k$ forced to be followed by $l$; $|\pi'|=|\pi|-\#_k(\pi)$ & \leant{forced} \\
+Selective $\tau$-baking + goal relaxation & $\Exp_L$+suffix & $\Top$ & none (labels local / not local) & \leant{selective} \\
+\midrule
+Local SCC collapse & $\EmRef_j$ & $=$ & classes connected by padding & \leant{quotient} \\
+Free-factor elimination & $\EmRef_j$ & $\Del_D$ & labels enabled, goal reached by padding; $D$: labels looping outside $j$ & \leant{free} \\
+Closure of initial/goal states & $\EmRef_j$ & $=$ & none & \leant{close} \\
+In-place baking of $D$ & $\EmRef_j$ & $\Del_D$ & $D$ local to $j$ & \leant{bake} \\
+Collapse (Thm.~\ref{thm:collapse}) & $\EmRef_j$ & $\Del_D$ & partition refinement on factor $j$ & \leant{collapse} \\
+Group collapse (merge, then collapse) & $\EmRef_{g}$ & $\Del_D$ & as collapse, on the product of group $g$ & \leant{groupCollapse} \\
+Exact label reduction ($\exists$-label merging) & $\EmRef_j$ & $\Ren_r$ & $b$, $r(b)$ equal outside $j$ & \leant{relabel} \\
+Padded transition pruning & $\EmRef_j$ & $\Top$ & $t$ reached from kept $t'$ by padding & \leant{padPrune} \\
+Weak-bisimulation shrinking & $\EmRef_j$ & $=$ & weak bisimulation w.r.t.\ local labels $D$ & \leant{weakBisim} \\
+Goal-transition pruning & $\EmRef_j$ & $\Top$ & all states of other factors are goals & \leant{goalStop} \\
+$\tau$-baking of one factor & $\EmRef_j$ & $\Del_D$ & $D$ local to $j$ & \leant{tauBake} \\
+$\tau$-baking of all factors & $\Top$ & $\Top$ & disjoint local sets (one round of FD) & \leant{bakeAll} \\
+Label union & sublists & $\Ren_r$ & members move different factors, common guard & \leant{union} \\
+\bottomrule
+\end{tabularx}
+\caption{Classification of transformations by reconstruction and completeness relation
+(Section~\ref{sec:framework}); each row is a Lean theorem \lean{cls\_*}.  ``Sublists'': each union
+label is replaced by a sublist of its members.  $\Exp_L$+suffix: expansion followed by local
+words.  Rows with $\EmRef_j$ are instances of Theorem~\ref{thm:replace}; for group collapse, $\EmRef_g$ is
+emulation outside the group in the merged FTS.}
+\label{tab:catalogue}
+\end{table*}
+
+\section{Macro Labels}\label{sec:macros}
+
+\begin{definition}[Transformation]
+Let $L:\NewLab\to 2^{\Lab^*}$ assign a language to every new label.  $\ext{\Fac}{L}$ has labels
+$\Lab\uplus\NewLab$; old labels keep their transitions and, in factor $i$, $s\xrightarrow{b}t$ iff
+$(s,t)\in\R{i}{w}$ for some $w\in L(b)$.  $L$ is \emph{sound} if $\ext{\Fac}{L}$ reconstructs into
+$\Fac$ along $\Exp_L$.
+\end{definition}
+
+Every $\ext{\Fac}{L}$ is complete along $\Exp_L$ (\lean{cls\_extend\_complete}).  Soundness is the
+issue, because factors may realise a step by different words:
+
+\begin{example}[\lean{not\_sound\_flip}]\label{ex:flip}
+Two factors with states $\{0,1\}$, initial state $0$ and goal $1$; $l_i$ flips factor $i$ and is
+$\tau$ in the other.  For the single language $K=\{l_0,l_1\}$ the new label moves both factors to
+$1$, so it is a plan on its own, but neither expansion is.
+\end{example}
+
+\begin{definition}[Synchronisability]
+A language $K\subseteq\Lab^*$ is \emph{synchronisable} in $\Fac$ if for all product states $s,t$:
+if every factor $i$ has some $w_i\in K$ with $(s_i,t_i)\in\R{i}{w_i}$, then $s\xrightarrow{w}t$ for a
+single $w\in K$.
+\end{definition}
+
+\begin{theorem}[\lean{sound\_iff\_synchronisable}]\label{thm:sync}
+$L$ is sound for every choice of initial and goal states iff every $L(b)$ is synchronisable.
+\end{theorem}
+\begin{proof}[Proof sketch]
+($\Leftarrow$) Induction on a plan of $\ext{\Fac}{L}$, replacing each new label by a common word.
+($\Rightarrow$) If synchronisability fails at $(s,t)$, use $\{s\}$ and $\{t\}$ as initial and goal
+states; the one-letter word $b$ is then a plan without a plan among its expansions.
+\end{proof}
+
+The quantification over initial and goal states makes the characterisation exact.  For fixed
+initial and goal states, an exact relativised condition holds as well
+(\lean{sound\_iff\_synchronisableAt}).  Synchronisation is only required for pairs $(s,t)$ such
+that $s$ is reached from an initial state by a word $p$ over old labels and the remaining
+transformed plan leads from $t$ to a goal.  The common word may then start in any state $s'$
+reached by the same $p$ and end in any state from which the remaining plan reaches a goal.
+Sufficient conditions restrict synchronisation to an inductive invariant
+(\lean{SynchronisableAt.of\_invariant}) or, for non-empty languages, ignore factors in which every
+state is a goal and every label applicable (\lean{synchronisableAt\_of\_free}).
+
+\paragraph{Back-inference.}
+For conditions that depend only on which factors a label affects, fix a relevance relation and
+assume that every label is $\tau$ in the factors it is irrelevant for.  Factor $j$ then observes
+exactly the projection $\proj{j}{w}$ of a word onto its relevant labels (\lean{reach\_projR}), as
+in Mazurkiewicz trace theory \citep{mazurkiewicz-apn1987}.  $K$ admits \emph{back-inference}
+(\lean{Rect}) if for every choice of words $w_j\in K$, one per factor, some $w\in K$ has
+$\proj{j}{w}=\proj{j}{w_j}$ for all $j$.
+
+\begin{theorem}[\lean{synchronisable\_of\_rect}, \lean{rect\_iff\_free}]\label{thm:rect}
+If $K$ admits back-inference, it is synchronisable in every FTS with the given relevance
+structure.  Conversely, if $K$ is synchronisable in the \emph{free} FTS of the structure, whose
+factor $j$ has the states $\Lab^*$ and records $\proj{j}{w}$, then $K$ admits back-inference.
+\end{theorem}
+
+The free FTS is infinite; whether finite FTSs suffice for the converse is not formalised.
+Consequences: back-inference is closed under concatenation but not under Kleene star
+(\lean{not\_rect\_kstar}), and a label relevant in two factors occurs equally often in all words
+of $K$ (\lean{Rect.count\_eq}).  Optional synchronising labels are thus never admissible
+structurally, whereas trace classes of words (partial-order plan fragments) are
+(\lean{rect\_traceClass}).
+
+\paragraph{Sound macros.}
+Singletons are synchronisable, and synchronisability is closed under concatenation.  If $l$ is
+local to $i$, then $l^*$, $l^+$ and the \emph{baked} label $l^*l_2$ for every label $l_2$ are
+synchronisable.  Independently of locality, $l^+$ is synchronisable if $l$ is idempotent in every
+factor except one (\lean{synchronisable\_plus\_of\_idem}).  For finitely many factors and a set
+$A$ of labels that each have a single relevant factor, every \emph{trace language}
+$\{w\in A^*\mid\forall j:\proj{j}{w}\in P_j\}$ is synchronisable (\lean{synchronisable\_traceLang}).
+For $l,l'$ relevant in different factors this gives the union $\{\eps,l,l',ll',l'l\}$, whereas
+$\{\eps,l,l'\}$ is not sound (\lean{not\_synchronisable\_flip\_eps}).  Adding $A^*$ and $A^*c$ for
+every label $c$ and dropping all original labels compresses every plan to at most one step more
+than it has labels outside $A$ (\lean{phase\_correspondence}).  If moreover every label outside
+$A$ strictly decreases a non-increasing rank (e.g.\ the SCC height) in some factor, i.e.\ never
+lies on a cycle of that factor, the sum of the initial ranks plus one is a completeness threshold
+for the compressed task (\lean{phase\_horizon}).  Per-factor languages capture weak $\tau$-labels
+(\lean{syncF\_weakBake}), and \emph{guarded} macros, which give the new label an arbitrary
+relation in each factor, capture elastic closures and guarded unions
+(\lean{soundE\_iff}, \lean{syncE\_elastic}, \lean{guardedUnion\_correspondence}).
+
+\paragraph{Complexity.}
+
+\begin{theorem}\label{thm:pspace}
+Deciding synchronisability of a regular language, given by an NFA, in a finite FTS is
+PSPACE-complete.
+\end{theorem}
+\begin{proof}[Proof (not formalised)]
+Membership: guess $(s,t)$, check the premise factor by factor in polynomial time, and check that
+$t$ is not reachable from $s$ in the product of the factors with the automaton for $K$, which is
+in NPSPACE $=$ PSPACE.  Hardness: from intersection non-emptiness of DFAs $D_1,\dots,D_n$, $n\ge 2$
+\citep{kozen-focs1977}.  Factor $i$ is $D_i$ with fresh states $z_i,a_i,f_i$ and transitions
+$z_i\xrightarrow{\#}q^i_0$, $q\xrightarrow{\$}f_i$ for accepting $q$, and
+$q^i_0\xrightarrow{\flat_i}a_i\xrightarrow{\$}f_i$.  For $K=\#(\Sigma\cup\{\flat_i\}_i)^*\$$ the
+premise holds only for $(z,f)$ (witnesses $\#\flat_i\$$).  A common word cannot contain any
+$\flat_i$, since $\flat_i$ has no transition in the other factors; so it is $\#u\$$ with
+$u\in\bigcap_iL(D_i)$.
+\end{proof}
+
+\begin{theorem}[\lean{rect\_undecidable}]\label{thm:undec}
+Back-inference of regular expressions is undecidable, already for two factors.  Hence so is
+synchronisability in all (possibly infinite) FTSs with a given relevance structure.
+\end{theorem}
+
+With two factors and disjoint relevant alphabets, the projection profiles of regular languages
+are exactly the rational relations, so Theorem~\ref{thm:undec} follows from the undecidability of
+universality of rational relations \citep{fischer-rosenberg-jacm1968,berstel-1979}.  The
+contribution is the mechanisation: the Lean proof is a computable reduction from Mathlib's halting
+problem via computation histories of a fixed machine.  Both theorems justify the local
+sufficient criteria above.
+
+\section{Dropping Labels and Plan-Preserving Steps}\label{sec:drop}
+
+Restricting to the labels $K$ gives $\restr{\Fac}{K}$, which reconstructs along $=$
+(\lean{cls\_restrict\_sound}).  Dropping is \emph{safe} if $\restr{\Fac}{K}$ is solvable whenever
+$\Fac$ is.  It is safe for every choice of initial and goal states iff every product transition
+of a dropped label can be replaced by a product run over $K$ (\lean{safe\_drop\_iff}).  A factored
+sufficient condition is that each dropped $d$ is matched in every factor by words of one
+synchronisable language over $K$ (\lean{exists\_plan\_over\_of\_sync\_cover}); a macro $b$ with
+$d\in L(b)$ is such a cover, which yields correspondence along $\Exp_L$ for transform-then-drop
+(\lean{extend\_drop\_correspondence}).  Covers may also reach states that are larger in a
+goal-respecting simulation preorder $\preceq_i$ on each factor (\lean{droppable\_of\_sim}),
+which is label dominance \citep{torralba-ijcai2017}.  For any such simulation, transitions
+dominated by a kept transition with the same label can be pruned without changing the set of
+plans (\lean{prune\_transitions\_isPlan\_iff}).
+
+\emph{Forced contraction} merges labels that must follow each other.  If, relative to an
+inductive invariant, every $k$ leads into a region that contains no goal, is left only by $l$, and
+in which $l$ commutes forward over all other labels, then every plan can be permuted so that $k$
+is always immediately followed by $l$ (\lean{Forced.rearrange}).  Replacing $k$ by a macro for
+$kl$ then shortens plans by the number of $k$-occurrences (\lean{cls\_forced}).  This resembles
+tunnel macros \citep{nissim-et-al-ecai2012}, but only needs the factored test of
+\lean{forced\_of\_factor}.  Finally, if every label is $\tau$ on one side of a partition of the
+factors, the task is solvable iff both sides are (\lean{split\_exists\_iff}).
+
+\section{The Replacement Principle}\label{sec:replace}
+
+\begin{definition}[Emulation, \lean{Emul}]\label{def:emul}
+For a factor $j$ and words $w,v$, $w\Emul_jv$ if $\R{i}{v}\subseteq\R{i}{w}$ for all $i\neq j$:
+outside $j$, $w$ can do whatever $v$ does.
+\end{definition}
+
+Padding emulates the empty word, and $u\,v\Emul_jv$ for padding $u$; this also holds for words
+over labels that are only weak $\tau$ outside $j$ (\lean{emul\_pad}).  Let $\Fac[j\leftarrow N]$
+replace factor $j$ by an NFA $N$ over the same labels.
+
+\begin{theorem}[\lean{replace\_refine}, \lean{replace\_soundBy}]\label{thm:replace}
+Let $\mathcal R$ relate states of $N$ to states of $\Fac_j$ such that
+(i)~every initial state of $N$ is related to a state $t$ reached from an initial state of $\Fac_j$
+by a word $w\Emul_j\eps$;
+(ii)~if $x\mathrel{\mathcal R}s$ and $x\xrightarrow{a}y$ in $N$, some $w\Emul_ja$ leads in $\Fac_j$
+from $s$ to some $t$ with $y\mathrel{\mathcal R}t$; and
+(iii)~if $x\mathrel{\mathcal R}s$ and $x$ is a goal of $N$, some $w\Emul_j\eps$ leads from $s$ to a
+goal of $\Fac_j$.
+Then $\Fac[j\leftarrow N]$ reconstructs into $\Fac$ along $\EmRef_j$.
+\end{theorem}
+\begin{proof}[Proof sketch]
+Follow a plan $a_1\cdots a_n$ of $\Fac[j\leftarrow N]$, maintaining a product state $s$ of $\Fac$
+that agrees with the current state outside $j$ and is $\mathcal R$-related to it in $j$.  For a
+step $a_k$, condition~(ii) gives $w_k$ from $s_j$; every factor $i\neq j$ performs $a_k$, hence
+$w_k$, since $w_k\Emul_ja_k$.  Conditions~(i) and~(iii) give $w_0$ and $w_g$ in the same way.
+\end{proof}
+
+Condition~(ii) is a weak simulation of $N$ by $\Fac_j$ in which the matching word only needs to
+agree with $a$ outside $j$.  The reconstruction is computed locally:
+
+\begin{lemma}[\lean{emRef\_extract}, \lean{extract\_padded}]\label{lem:extract}
+Let $a_1\cdots a_n$ be a plan of $\Fac[j\leftarrow N]$ and $\pi=w_0w_1\cdots w_nw_g$ with
+$w_k\Emul_ja_k$ and $w_0,w_g\Emul_j\eps$.  If $\Fac_j$ alone has a run on $\pi$ from an initial to a
+goal state, then $\pi$ is a plan of $\Fac$.  In particular, for labels $D$ local to $j$, every word
+in $D^*(D^*a_1D^*)\cdots(D^*a_nD^*)D^*$ accepted by $\Fac_j$ is a plan of $\Fac$.
+\end{lemma}
+
+The other factors run on $a_1\cdots a_n$ in $\Fac[j\leftarrow N]$ and hence, by emulation, on $\pi$.
+For collapse and baking the matching words have the form $D^*aD^*$ with $D$ local to $j$, and so
+do those of weak-bisimulation shrinking for steps $a\notin D$; a step $a\in D$ of the weak quotient
+is matched by a word of $D^*$, so its block is searched in $D^*$ instead (still covered by
+\lean{emRef\_extract}).  Reconstruction is then a search in the product of $\Fac_j$ with this regular
+language, polynomial in $|\Fac_j|$ and $n$, and Theorem~\ref{thm:replace} guarantees that it succeeds.
+Every $D$-block of a solution can be replaced by a shortest $D$-path between the same states, so
+reconstructed plans need at most $n+(n+1)d$ labels, where $d$ bounds the length of shortest
+$D$-paths in $\Fac_j$.  For exact label reduction the matching word is a preimage label, and for
+the other instances it is $a$ itself or a padding word provided by the condition.
+Conversely, if $\Fac_j$ maps homomorphically into $N$ on an invariant, up to a label renaming that
+the other factors tolerate, then $\Fac[j\leftarrow N]$ is complete along that renaming
+(\lean{replace\_complete}).  The $\EmRef_j$ rows of Table~\ref{tab:catalogue} are instances.  The
+quotient of $\Fac_j$ by classes connected by padding, e.g.\ SCCs under local labels, is complete
+along $=$, and labels that stay inside classes become self-loops and can be deleted
+(\lean{quotient\_filter}).  If from every reachable state of $\Fac_j$ every label used by $j$ can be
+enabled, and a goal reached, by padding, the factor is \emph{free} and is replaced by a one-state
+factor (\lean{cls\_free}).  In Example~\ref{ex:run} the truck factor is free: in a strongly
+connected road graph the truck can drive to any $x$ and load or unload there, and it can reach its
+goal location, if any.  The reduced task
+consists of the package factors only, its plans contain no drive actions, and reconstruction
+inserts shortest paths in the road graph.  Exact label reduction \citep{sievers-et-al-aaai2014}
+performed in place (merging $b$ into $r(b)$ when they agree outside $j$) is another instance,
+with reconstruction choosing per step which original label was meant (\lean{cls\_relabel}).
+
+\section{Collapse}\label{sec:collapse}
+
+Collapse combines baking, quotienting and label deletion for one factor $j$ and a set $D$ of
+labels local to $j$, with a test on $\Fac_j$ alone.  Write $s\overset{a}{\Rightarrow}t$ if
+$s\xrightarrow{D^*a}t$ in $\Fac_j$ and $a\notin D$, and call $s$ a \emph{$D$-goal} if a goal of
+$\Fac_j$ is reachable from $s$ by $D^*$.
+
+\begin{definition}[\lean{collapseNFA}, \lean{CollapseTest}]
+Let $P\subseteq S_j$ contain $I_j$ and be closed under transitions, and let $h:S_j\to X$.  The
+\emph{collapsed factor} has states $X$, a transition $x\xrightarrow{a}y$ for $a\notin D$ iff some
+$s\in P$ with $h(s)=x$ has $s\overset{a}{\Rightarrow}t$ with $h(t)=y$, the initial states $h(I_j)$
+and the goal states $h(P\cap\{D\text{-goals}\})$.  The \emph{collapse test} holds if the kernel of
+$h$ restricted to $P$ is a bisimulation of $\Rightarrow$ that respects $D$-goals.
+\end{definition}
+
+\begin{theorem}[\lean{cls\_collapse}]\label{thm:collapse}
+Under the collapse test, replacing $\Fac_j$ by the collapsed factor reconstructs along $\EmRef_j$
+and is complete along $\Del_D$.
+\end{theorem}
+\begin{proof}[Proof sketch]
+Reconstruction: apply Theorem~\ref{thm:replace} with $x\mathrel{\mathcal R}s$ iff $s\in P$ and
+$h(s)=x$.  A collapsed step $x\xrightarrow{a}y$ is witnessed by some $s_1$ in the class of $x$;
+the bisimulation transfers $s_1\overset{a}{\Rightarrow}t_1$ to $s\overset{a}{\Rightarrow}t$ with
+$h(t)=h(t_1)$, and the word $D^*a$ emulates $a$ outside $j$ because $D$ is local.  Goals are
+handled likewise.  Completeness: in a plan of $\Fac$, each maximal $D$-block followed by a label
+$a\notin D$ is one $\Rightarrow$-step of $\Fac_j$, hence one collapsed step, while the other
+factors are not affected by deleting $D$-labels; a final $D$-block reaches a goal, so its source
+is a $D$-goal.
+\end{proof}
+
+The coarsest $h$ is computed by partition refinement \citep{paige-tarjan-siam1987} on the
+saturated relation $\Rightarrow$ of a single factor.  The identity passes the test, which gives
+in-place baking without new labels (\lean{collapseTest\_id}), and so does any $h$ whose classes are
+connected by $D$-paths (\lean{collapseTest\_of\_connected}).  A single class is the free-factor
+case (\lean{collapse\_free\_exists\_iff}); for Example~\ref{ex:run} with $D$ the drive labels,
+partition refinement finds it.  \emph{Group collapse} applies the construction to the product of
+a group of factors, with $D$ the labels that are $\tau$ outside the group
+(\lean{group\_collapse\_exists\_iff}); reconstruction then searches in that product.
+
+\paragraph{The \texttt{mtauun} front end.}
+The SAT planners of the Fast Downward \citep{helmert-jair2006} branch we build on use a front end,
+\texttt{mtauun}: merge-and-shrink with weak-bisimulation shrinking, exact label reduction and
+goal-transition pruning, then $\tau$-baking of all factors with removal of dead states and
+labels, then label union.  We model each step as an FTS transformation and classify it
+(Table~\ref{tab:catalogue}, rows merge, relabel, weakBisim, goalStop, bakeAll, trim, killLabels,
+union).  These are idealised models: we verify the transformations under the stated conditions,
+not the C++ code.  Reconstruction for the whole pipeline follows by composition for all
+steps except the all-factor $\tau$-baking round.  For that round Lean proves only that solvability
+is preserved; it is a sequence of single-factor bakes (\lean{cls\_tauBake}), but we have not
+formalised the composed relation.  Collapse quotients by a
+\emph{strong} bisimulation \emph{after} baking, whereas \texttt{mtauun} quotients by a
+\emph{weak} bisimulation \emph{before} baking.  Neither subsumes the other in general (not
+formalised), and in our experiments collapse still shrinks tasks after \texttt{mtauun}.
+
+\paragraph{Empirical note.}
+We implemented collapse and group collapse in the planner.  On 82 IPC tasks, the three smallest
+of each of 29 domains (fewer where fewer were available), applying them before and after
+\texttt{mtauun} never increased the number of states.  It reduced the final number of states on
+26 tasks, with a geometric-mean ratio of $0.92$ and a minimum of $0.22$, at a median cost of
+$0.04$\,s.  Baking can increase the number of transitions, which happened on 9 tasks.
+
+\section{Related Work}
+
+\citet{sievers-helmert-jair2021} develop a compositional theory of FTS transformations, in which a
+transformation comes with mappings between states and labels and is analysed for properties
+relevant to heuristics, such as whether abstract distances are preserved, and to the
+reconstruction of plans.  Our framework is coarser and plan-based: it relates plan sets directly
+and admits reconstructions that are not induced by a mapping, such as $\EmRef_j$, where a single
+step becomes a path, and expansions of macro labels.  The two views connect as follows.  A state
+mapping into $N$ that maps every transition to a transition, with a label mapping $r$, makes the
+transformation complete along $\Ren_r$ (\lean{replace\_complete}).  Shrinking by a strong
+bisimulation additionally reconstructs along $=$, since every abstract step has a concrete
+counterpart from every member of a class (an instance of Theorem~\ref{thm:replace} with
+$w_k=a_k$, not formalised separately).  Shrinking by a weak bisimulation reconstructs along
+$\EmRef_j$, and exact label reduction is complete along $\Ren_r$ and reconstructs along
+$\EmRef_j$ (\lean{cls\_relabel}).  \citet{torralba-sievers-ijcai2019} prove their
+reformulation correct, including plan reconstruction by searching $\tau$-paths; in our terms,
+weak-bisimulation shrinking reconstructs along $\EmRef_j$.  Theorem~\ref{thm:replace} generalises
+this guarantee from weak bisimulations to weak simulations up to padding.  Collapse, the
+macro-label theory and the classification are new, and we mechanise the individual steps.  Macro
+learning and use has a long history
+\citep{korf-aij1985macro,botea-et-al-jair2005,coles-smith-jair2007,newton-et-al-icaps2007,chrpa-et-al-icaps2014},
+with theoretical studies by \citet{chen-gimenez-wollic2009} and \citet{jonsson-jair2009}; there a
+macro is a single action sequence, whereas in an FTS it is a language resolved factor-wise.
+Tunnel macros \citep{nissim-et-al-ecai2012} are related to forced contraction.  Simulation-based
+dominance pruning \citep{torralba-hoffmann-ijcai2015,torralba-ijcai2017} motivates our simulation
+rows.  Trace theory \citep{mazurkiewicz-apn1987,diekert-rozenberg-1995}, partial-order reduction
+\citep{godefroid-1996,wehrle-helmert-icaps2014} and decoupled search \citep{gnad-hoffmann-aij2018}
+exploit the separation of local and synchronising behaviour that underlies trace languages and
+free factors.  Decoupled search keeps leaf paths implicit during search, whereas an $\EmRef_j$
+transformation removes them from the task and restores them afterwards.  Formally verified
+planning includes diameter bounds \citep{abdulaziz-et-al-itp2015} and a verified SAT-based
+planner \citep{abdulaziz-kurz-aaai2023}; we verify transformations rather than an encoding.
+
+\section{Formalisation}\label{sec:formal}
+
+The Lean~4 library (41 files on Mathlib) contains no \lean{sorry}, and its main theorems use only
+the axioms \lean{propext}, \lean{Classical.choice} and \lean{Quot.sound}.  Machine-checked are
+the definitions of FTS, plans and Definition~\ref{def:notions}, every row of
+Table~\ref{tab:catalogue} (theorems \lean{cls\_*}), Theorems~\ref{thm:sync}, \ref{thm:rect},
+\ref{thm:undec}, \ref{thm:replace} and~\ref{thm:collapse}, Lemma~\ref{lem:extract}, and every result
+cited by its Lean name.  Not machine-checked are Theorem~\ref{thm:pspace}, the polynomial bound and
+the length bound after Lemma~\ref{lem:extract}, the strong-bisimulation remark in the related work,
+the remark on collapse versus \texttt{mtauun}, the
+correspondence between the models of the \texttt{mtauun} steps and their
+implementation, and the empirical note.  Modelling choices: factors are NFAs with sets of initial
+states, actions have no costs, and the free FTS of Theorem~\ref{thm:rect} is infinite.  Trace
+languages, elastic closures and goal relaxation assume finitely many factors.
+
+\section{Conclusion}
+
+Describing a transformation by the relations along which plans are reconstructed and preserved
+separates guarantees that are usually conflated.  Macro labels are sound exactly when the
+underlying label sequence can be inferred back from the factors' observations, which is hard to
+decide, so practical transformations rely on local criteria.  Reconstruction by a search in a
+single factor admits much stronger reductions.  Any factor can be replaced by an automaton it
+weakly simulates up to padding, and collapse finds such an automaton by partition refinement.
+The framework, the classification and the theorems are machine-checked.  Open questions are
+a formal composed relation for simultaneous baking of all factors, and replacement tests for
+groups of factors beyond pairs.
+
+\bibliography{abbrv,extra,aaai2027,crossref,transformations,ftstransformations}
+
+\end{document}

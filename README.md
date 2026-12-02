@@ -18,3 +18,15 @@ Mathlib `v4.35.0`.
 lake exe cache get   # download prebuilt Mathlib
 lake build
 ```
+
+## Papers
+
+`papers/` contains two write-ups of the formalised results (AAAI format, with PDFs):
+
+- `FtsTransformations.tex` — *Notions of Transformation for Factored Transition Systems: A
+  Machine-Checked Account* (reconstruction/completeness classification, replacement principle,
+  collapse; corresponds mainly to `FtsSat/Notions.lean`).
+- `Transformations.tex` — *Label Transformations for Factored Transition Systems: Macro Labels
+  with Back-Inference, and Dropping Labels* (earlier report on macro labels and label dropping).
+
+Build with `pdflatex X; bibtex X; pdflatex X; pdflatex X` inside `papers/`.
